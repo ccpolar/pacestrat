@@ -431,8 +431,28 @@ VIEWS.clients = () => {
   const cl = clientList(), t = TODAY();
   const cards = cl.map(c => { const k = can('perf') && kp(c.id, 30), n = taskList().filter(x => x.client === c.id && x.status !== 'done').length, st = CSTAT[c.status] || CSTAT.active;
     return `<a class="card cc" href="#client-${c.id}"><div class="row" style="justify-content:space-between"><span class="mono">${esc(initials(c.name))}</span><span class="st ${st[1]}">${st[0]}</span></div><div><div class="nm">${esc(c.name)}</div><small style="color:var(--muted)">${esc(c.industry || '')}</small></div><div class="row">${arr(c.channels).map(ch => `<span class="tag">${esc(CHN[ch] || ch)}</span>`).join('')}</div><div class="mini">${can('perf') ? `<div><b class="num">${k ? s$(k.cur.s) : '–'}</b>Spend, 30d</div><div><b class="num">${k ? k.cur.roas.toFixed(2) : '–'}</b>ROAS</div>` : `<div><b class="num">${arr(c.assets).length}</b>Assets</div><div><b class="num">${arr(c.links).length}</b>Links</div>`}<div><b class="num">${n}</b>Open work</div></div><div class="row" style="justify-content:space-between;font-size:12.5px;color:var(--muted)"><span class="row">${av(c.lead)} ${esc(tname(c.lead) || 'No lead')}</span><span>${arr(c.assets).length} assets · ${arr(c.links).length} links</span></div></a>`; }).join('');
-  return sec('Clients', '03') + `<div class="head"><div><h1>${cl.length || 'No'} at the table. <span class="dim">Everything about each one, in one place.</span></h1></div><button class="btn plus" data-a="newclient">New client</button></div>${cl.length ? `<div class="grid g3">${cards}</div>` : `<div class="empty"><b>No clients yet</b>Add one to give it a hub for assets, info, links and work.</div>`}`;
+  const list = UI.clientView === 'list', seg = cl.length ? `<span class="seg" role="group" aria-label="Show clients as"><button class="${list ? '' : 'on'}" data-a="clientView" data-m="cards" aria-pressed="${!list}">Cards</button><button class="${list ? 'on' : ''}" data-a="clientView" data-m="list" aria-pressed="${list}">List</button></span>` : '';
+  const body = !cl.length ? `<div class="empty"><b>No clients yet</b>Add one to give it a hub for assets, info, links and work.</div>` : list ? clientTable(cl) : `<div class="grid g3">${cards}</div>`;
+  return sec('Clients', '03') + `<div class="head"><div><h1>${cl.length || 'No'} at the table. <span class="dim">Everything about each one, in one place.</span></h1></div><div class="row">${seg}<button class="btn plus" data-a="newclient">New client</button></div></div>${body}`;
 };
+/* The same clients as rows: easier to scan once there are dozens */
+function clientTable(cl) {
+  const perf = can('perf'), open = taskList().filter(x => x.status !== 'done');
+  const rows = cl.map(c => {
+    const st = CSTAT[c.status] || CSTAT.active, k = perf && kp(c.id, 30), mine = open.filter(x => x.client === c.id), next = mine[0];
+    return `<tr class="go" data-a="go" data-h="#client-${c.id}">
+      <td><span class="row" style="flex-wrap:nowrap"><span class="mono sm">${esc(initials(c.name))}</span><span><a href="#client-${c.id}" class="cl-name"><b>${esc(c.name)}</b></a>${c.industry ? `<br><small style="color:var(--muted)">${esc(c.industry)}</small>` : ''}</span></span></td>
+      <td><span class="st ${st[1]}">${st[0]}</span></td>
+      <td><span class="row" style="flex-wrap:nowrap">${c.lead && S.team[c.lead] ? `${av(c.lead)} ${esc(tname(c.lead))}` : '<span style="color:var(--muted)">No lead</span>'}</span></td>
+      <td class="hide-sm">${arr(c.channels).map(ch => esc(CHN[ch] || ch)).join(', ') || '<span style="color:var(--muted)">None yet</span>'}</td>
+      ${perf ? `<td class="r num">${k ? s$(k.cur.s) : '–'}</td><td class="r num">${k ? k.cur.roas.toFixed(2) : '–'}</td>` : ''}
+      <td class="r num">${mine.length}</td>
+      <td class="hide-sm">${next ? `<span class="${isLate(next) ? 'late' : ''}">${esc(next.title)}</span><br><small style="color:var(--muted)">${esc(when(next))}</small>` : '<span style="color:var(--muted)">Nothing open</span>'}</td>
+      <td class="r num hide-sm">${arr(c.assets).length}</td><td class="r num hide-sm">${arr(c.links).length}</td></tr>`;
+  }).join('');
+  return `<div class="card"><div class="tw"><table class="clients"><thead><tr><th>Client</th><th>Status</th><th>Lead</th><th class="hide-sm">Channels</th>${perf ? '<th class="r">Spend, 30d</th><th class="r">ROAS</th>' : ''}<th class="r">Open work</th><th class="hide-sm">Next up</th><th class="r hide-sm">Assets</th><th class="r hide-sm">Links</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+}
+ACT.clientView = el => { UI.clientView = el.dataset.m === 'list' ? 'list' : 'cards'; try { localStorage.setItem('pacehq.clientView', UI.clientView); } catch (e) {} render(true); };
 ACT.go = el => go(el.dataset.h);
 ACT.newclient = () => clientForm(null);
 ACT.editclient = el => clientForm(el.dataset.id);
@@ -839,7 +859,7 @@ function palGo(o) { closeModal(); if (o.t) return taskForm(o.t); if (o.u) { cons
 ACT.palGo = el => palGo(PAL[+el.dataset.i]);
 
 /* ── Start ──────────────────────────────────────────────────────────── */
-try { UI.hideNotice = localStorage.getItem('pacehq.notice') === '1'; } catch (e) {}
+try { UI.hideNotice = localStorage.getItem('pacehq.notice') === '1'; UI.clientView = localStorage.getItem('pacehq.clientView') === 'list' ? 'list' : 'cards'; } catch (e) {}
 window.addEventListener('hashchange', route);
 route(); connect();
 
