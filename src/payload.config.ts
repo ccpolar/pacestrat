@@ -46,7 +46,9 @@ export default buildConfig({
   collections: [Projects, Media, Users, HqDocs, HqFiles],
   globals: [Hero, Pricing, Proof, Work, Services, Story, Process, Why, Faq, Cta, Footer, Brand, Theme, Layout, Loading],
   db: isPostgres
-    ? postgresAdapter({ pool: { connectionString: databaseURI }, push: true })
+    ? // push: false so running dev mode against this database can never leave the
+      // "dev push" marker that makes `payload migrate` skip in builds (see scripts/migrate.mjs).
+      postgresAdapter({ pool: { connectionString: databaseURI }, push: false })
     : sqliteAdapter({ client: { url: databaseURI } }),
   plugins: [
     s3Storage({

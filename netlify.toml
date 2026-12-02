@@ -2,7 +2,7 @@
   # Applies pending migrations, then builds. The public page and /content.json
   # are prerendered, so `next build` needs the database schema to already
   # exist — see DEPLOY.md "First deploy" before connecting this site.
-  command = "npm run migrate && npm run build"
+  command = "node scripts/migrate.mjs && npm run build"
   publish = ".next"
 
 [[plugins]]
