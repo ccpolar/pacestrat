@@ -122,6 +122,9 @@
     /* Pace HQ on pacestrat.com: logins are made here, not by a share link */
     inviteStatus: async email => api('/hq/api/invite?email=' + encodeURIComponent(email)),
     invite: async (email, name) => api('/hq/api/invite', { method: 'POST', body: JSON.stringify({ email, name }) }),
+    /* Pace HQ in the teammate's own Claude app (see /hq/mcp) */
+    claudeConnections: async () => api('/hq/api/connections'),
+    disconnectClaude: async id => api('/hq/api/connections?id=' + encodeURIComponent(id), { method: 'DELETE' }),
     setPassword: async password => api('/api/users/' + encodeURIComponent(ME.id), { method: 'PATCH', body: JSON.stringify({ password }) }),
     signOut: async () => { await fetch('/api/users/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {}); toLogin(); },
   });

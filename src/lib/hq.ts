@@ -27,7 +27,8 @@ export const isOwner = (u: HqUser) => isAdminUser(u as never)
 
 /** Every HQ document, keyed by path. The workspace is small (tens of KB). */
 export async function loadDocs(payload: Payload) {
-  const res = await payload.find({ collection: 'hq-docs', pagination: false, depth: 0, overrideAccess: true })
+  // Only workspace collections: the same table also keeps Claude connections (col "oauth"), which no one reads through here.
+  const res = await payload.find({ collection: 'hq-docs', where: { col: { in: [...HQ_COLS] } }, pagination: false, depth: 0, overrideAccess: true })
   const docs = new Map<string, { id: number | string; data: Json; updatedAt: string }>()
   for (const d of res.docs as unknown as { id: number | string; path: string; data: Json; updatedAt: string }[]) {
     docs.set(d.path, { id: d.id, data: d.data, updatedAt: d.updatedAt })
@@ -51,7 +52,7 @@ export function seatOf(user: HqUser, docs: Docs) {
   return byEmail
 }
 
-function permsOf(user: HqUser, docs: Docs): Record<string, boolean> | 'all' | null {
+export function permsOf(user: HqUser, docs: Docs): Record<string, boolean> | 'all' | null {
   if (isOwner(user)) return 'all'
   const seat = seatOf(user, docs)
   if (!seat) return null
@@ -60,6 +61,21 @@ function permsOf(user: HqUser, docs: Docs): Record<string, boolean> | 'all' | nu
   const roleId = docs.get('team/' + seat)?.data.roleId
   const perms = roleId ? docs.get('roles/' + roleId)?.data.perms : null
   return perms && typeof perms === 'object' ? (perms as Record<string, boolean>) : {}
+}
+
+/** Whether this account may hold a permission: the owner always, a linked teammate per their role. */
+export function hasPerm(user: HqUser, docs: Docs, key: string) {
+  const p = permsOf(user, docs)
+  return p === 'all' || (!!p && p[key] === true)
+}
+
+/** Why this account can't use HQ from Claude, or null if it can: it needs a team seat and the Ask Claude permission. */
+export function claudeBlock(user: HqUser, docs: Docs): string | null {
+  if (isOwner(user)) return null
+  if (seatOf(user, docs) === null)
+    return "Your login isn't linked to a seat on the team yet. Open Pace HQ, pick your name, and connect Claude once it's confirmed."
+  if (!hasPerm(user, docs, 'ai')) return "Your role doesn't include Ask Claude. Ask whoever runs Pace HQ to turn it on for your role in Settings."
+  return null
 }
 
 /** What this account may read. Accounts not yet on the team only see enough to pick their seat. */

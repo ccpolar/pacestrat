@@ -786,7 +786,7 @@ function maybeWelcome() {
 ACT.setTab = el => { UI.setTab = el.dataset.t; if (location.hash !== '#settings') return; render(true); };
 VIEWS.settings = () => {
   const O = isOwner(), roles = roleList(), team = teamList(), claims = withId('claims').filter(c => S.team[c.member] && !S.team[c.member].uid);
-  const tabs = { roles: ['Roles and permissions', roles.length], people: ['People', team.length], seats: ['Seat requests', claims.length] }, tab = tabs[UI.setTab] ? UI.setTab : 'roles';
+  const tabs = { roles: ['Roles and permissions', roles.length], people: ['People', team.length], seats: ['Seat requests', claims.length], claude: ['Claude', Array.isArray(UI.conns) ? UI.conns.length : 0] }, tab = tabs[UI.setTab] ? UI.setTab : 'roles';
   const counts = Object.fromEntries(roles.map(r => [r.id, team.filter(m => m.roleId === r.id).length])), noRole = team.filter(m => !S.roles[m.roleId]);
   let body = '';
   if (tab === 'roles') {
@@ -801,6 +801,8 @@ VIEWS.settings = () => {
     body = team.length ? `<div class="card tw"><table><thead><tr><th>Teammate</th><th>Job title</th><th>Role</th><th>Email</th><th>Status</th><th></th></tr></thead><tbody>${team.map(m => `<tr><td><span class="row" style="flex-wrap:nowrap">${av(m.id)}<b>${esc(m.name)}</b></span></td><td>${esc(m.role || '')}</td><td>${O && roles.length ? `<select class="in" style="min-width:160px;padding:7px 10px" id="sr-${m.id}" data-c="setRole" data-id="${m.id}" aria-label="Role for ${esc(m.name)}">${opts(ro, m.roleId, S.roles[m.roleId] ? null : 'No role')}</select>` : esc(roleName(m.id))}</td><td><small style="color:var(--muted)">${esc(m.email || '')}</small></td><td>${acctLine(m)}</td><td class="r">${O ? `<button class="pill sm" data-a="editmember" data-id="${m.id}">Edit</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
       <p class="sublead" style="margin-top:14px;font-size:13px">Changing someone's role takes effect the next time their page updates. The share menu still decides who can open Pace HQ at all.</p>`
       : `<div class="empty"><b>No teammates yet</b>${O ? 'Add people in Team, then give each one a role here.' : 'The page owner hasn\'t added anyone yet.'}</div>`;
+  } else if (tab === 'claude') {
+    body = claudeTab();
   } else {
     const cp = profs(claims.map(c => c.id));
     body = !O ? `<div class="empty"><b>Only the page owner sees seat requests</b>If you asked for a seat, it shows up here for them to confirm.</div>`
@@ -810,6 +812,33 @@ VIEWS.settings = () => {
   return sec('Settings', '08') + `<div class="head"><div><h1>Settings. <span class="dim">Who can see and change what.</span></h1></div></div>
   <div class="tabs" role="tablist">${Object.entries(tabs).map(([k, [l, n]]) => `<button role="tab" aria-selected="${k === tab}" class="${k === tab ? 'on' : ''}" data-a="setTab" data-t="${k}">${l}${n ? `<em>${n}</em>` : ''}</button>`).join('')}</div>${body}`;
 };
+/* Settings → Claude: add Pace HQ to your own Claude app as a connector (MCP at /hq/mcp, signs in through HQ). */
+const MCP_URL = () => location.origin + '/hq/mcp';
+function loadConns() { if (!userCap || UI.conns === 'loading') return; UI.conns = 'loading'; userCap.claudeConnections().then(l => { UI.conns = Array.isArray(l) ? l : []; render(true); }).catch(() => { UI.conns = 'error'; render(true); }); }
+function claudeTab() {
+  if (!isOwner() && !meId()) return `<div class="empty"><b>Link your seat first</b>Once the page owner confirms which teammate you are, you can connect Claude here.</div>`;
+  if (!can('ai')) return `<div class="empty"><b>Your role doesn't include Claude</b>Ask whoever runs Pace HQ to turn on Ask Claude for your role.</div>`;
+  if (UI.conns === undefined) setTimeout(loadConns, 0);
+  const list = Array.isArray(UI.conns) ? UI.conns : [], O = isOwner();
+  const rows = UI.conns === 'error' ? '<p style="color:var(--muted);font-size:13px">Couldn’t load connections. <button class="pill sm" data-a="reloadConns">Try again</button></p>'
+    : !Array.isArray(UI.conns) ? '<p style="color:var(--muted);font-size:13px">Loading…</p>'
+    : list.length ? `<div class="list">${list.map(c => `<div class="li"><span class="t"><b>${esc(c.client)}${O && !c.mine && c.user ? ` <span style="color:var(--muted);font-weight:400">· ${esc(c.user.name || c.user.email)}</span>` : ''}</b><small>Via ${esc(c.host)} · connected ${esc(fD(c.created.slice(0, 10), { month: 'short', day: 'numeric', year: 'numeric' }))} · last sign-in ${esc(ago(c.used))}</small></span><button class="pill sm" data-a="dropConn" data-id="${esc(c.id)}">Disconnect</button></div>`).join('')}</div>`
+    : '<p style="color:var(--muted);font-size:13px">Nothing connected yet.</p>';
+  return `<div class="grid g2"><div class="card stack"><h3>Connect your Claude</h3>
+    <p style="margin:0;font-size:13.5px;color:var(--muted)">Use Pace HQ from the Claude desktop app, on your own Claude plan. Claude sees and changes only what you can here.</p>
+    <ol style="margin:0;padding-left:18px;font-size:13.5px;line-height:1.6">
+      <li>In Claude, open <b>Settings → Connectors</b> and choose <b>Add custom connector</b>.</li>
+      <li>Name it <b>Pace HQ</b> and paste this URL:<div class="row" style="margin:8px 0 4px;flex-wrap:nowrap"><input class="in" id="mcp-url" readonly value="${esc(MCP_URL())}" style="font-size:13px" aria-label="Connector URL"><button class="pill sm" data-a="copyMcp">Copy</button></div></li>
+      <li>Click <b>Connect</b>, sign in to Pace HQ if asked, then <b>Allow</b>.</li>
+      <li>In a chat, make sure Pace HQ is on in the tools menu, then ask something like <i>"What's on my plate in Pace HQ this week?"</i></li>
+    </ol>
+    <p style="margin:0;font-size:12.5px;color:var(--muted)">On a Claude Team or Enterprise plan, an admin of that Claude organization may need to add the connector first.</p></div>
+    <div class="card"><h3>${O ? 'Connected Claude apps' : 'Your connections'} <span>${O ? 'Everyone' : ''}</span></h3>${rows}
+    <p style="margin:12px 0 0;font-size:12.5px;color:var(--muted)">Disconnecting cuts Claude off right away. ${O ? 'Removing someone’s login does too.' : 'Connect again any time.'}</p></div></div>`;
+}
+ACT.copyMcp = async () => { try { await navigator.clipboard.writeText(MCP_URL()); toast('Connector URL copied.'); } catch (e) { const i = $('#mcp-url'); if (i) { i.focus(); i.select(); } toast('Copy was blocked. The URL is selected: copy it by hand.'); } };
+ACT.reloadConns = () => { UI.conns = undefined; loadConns(); };
+ACT.dropConn = async el => { if (!userCap) return; el.disabled = true; try { await userCap.disconnectClaude(el.dataset.id); UI.conns = Array.isArray(UI.conns) ? UI.conns.filter(c => c.id !== el.dataset.id) : UI.conns; toast('Disconnected. That Claude can no longer reach Pace HQ.'); } catch (e) { toast('Couldn’t disconnect. Try again.'); } render(true); };
 CHG.setRole = el => edit('team', el.dataset.id, d => { d.roleId = S.roles[el.value] ? el.value : ''; delete d.example; });
 
 /* ── Ask Claude ─────────────────────────────────────────────────────── */

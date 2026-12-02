@@ -53,8 +53,12 @@ button:disabled{opacity:.6;cursor:default}
 (() => {
   const f = document.getElementById('f'), err = document.getElementById('err'), go = document.getElementById('go');
   const show = m => { err.textContent = m; err.classList.toggle('on', !!m); };
+  // Where to go after signing in: HQ, or back to a page inside it (connecting Claude sends people here first).
+  const want = new URLSearchParams(location.search).get('next') || '';
+  const next = /^\/hq(\/|\?|$)/.test(want) && !/[\\\s]/.test(want) ? want : '/hq';
+  if (next !== '/hq') document.querySelector('.lead').textContent = 'Sign in to connect Claude to Pace HQ.';
   // Already signed in: straight through.
-  fetch('/api/users/me', { credentials: 'same-origin' }).then(r => r.json()).then(b => { if (b && b.user) location.replace('/hq'); }).catch(() => {});
+  fetch('/api/users/me', { credentials: 'same-origin' }).then(r => r.json()).then(b => { if (b && b.user) location.replace(next); }).catch(() => {});
   f.addEventListener('submit', async e => {
     e.preventDefault(); show('');
     const email = f.email.value.trim(), password = f.password.value;
@@ -62,7 +66,7 @@ button:disabled{opacity:.6;cursor:default}
     go.disabled = true; go.firstChild.textContent = 'Signing in';
     try {
       const r = await fetch('/api/users/login', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) });
-      if (r.ok) return location.replace('/hq');
+      if (r.ok) return location.replace(next);
       show(r.status === 429 ? 'Too many tries. Wait a few minutes and try again.' : r.status === 423 ? 'This login is locked after too many tries. Wait a few minutes, or ask for a new password.' : 'That email and password don\'t match.');
     } catch (x) { show('Couldn\'t reach the server. Check your connection and try again.'); }
     go.disabled = false; go.firstChild.textContent = 'Sign in';

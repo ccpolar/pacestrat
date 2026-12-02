@@ -10,6 +10,7 @@ const TYPES: Record<string, string> = {
   'styles.css': 'text/css; charset=utf-8',
   'index.html': 'text/html; charset=utf-8',
   'login.html': 'text/html; charset=utf-8',
+  'consent.html': 'text/html; charset=utf-8',
   'data/live-export.json': 'application/json',
   'data/example-workspace.json': 'application/json',
 }

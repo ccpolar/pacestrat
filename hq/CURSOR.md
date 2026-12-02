@@ -77,6 +77,19 @@ Documents with `example: true` are example data, removed by **Clear examples**.
 * No roles at all means every linked teammate can do everything, same as the app.
 * Reading: every linked teammate reads the whole workspace. `perf` and `money` are hidden by the page, not the server. Strip those fields in `readable()` if that matters.
 
+## Claude connector (MCP)
+
+Teammates add Pace HQ to their own Claude app (Settings → Connectors → Add custom connector, URL `https://<site>/hq/mcp`) and use it on their own Claude plan. No Anthropic API key is involved. HQ is both the MCP server and the OAuth 2.1 server that signs Claude in. The steps are shown in HQ under Settings → Claude.
+
+* `src/app/(hq)/hq/mcp/route.ts`: the MCP endpoint (Streamable HTTP, stateless JSON, no SSE). Without a valid token it answers 401 with `WWW-Authenticate: Bearer resource_metadata=…`, which starts Claude's sign-in.
+* `src/lib/hq-mcp.ts`: the tools (`hq_overview`, `list_clients`, `get_client`, `list_assignments`, `create_assignment`, `update_assignment`, `update_client`). Every read and write goes through `canWrite`/`hasPerm` in `src/lib/hq.ts`, so Claude can do exactly what the person can. Budgets and fees need `money`, performance and reports need `perf`. Add a tool there, not a new route.
+* `src/app/(hq)/.well-known/…`: discovery (RFC 9728 protected resource, RFC 8414 authorization server).
+* `src/app/(hq)/hq/oauth/{register,authorize,token}`: dynamic client registration, the sign-in and Allow page (`hq/consent.html`), and code and refresh exchange. PKCE S256 is required. Only Claude's callbacks are accepted: `https://*.claude.ai`, `https://*.claude.com` and `http://localhost` (Claude Code).
+* `src/lib/hq-oauth.ts`: client ids, codes and tokens are HMAC signed with `PAYLOAD_SECRET` (rotating it signs everyone out of Claude). Each approved connection is an `hq-docs` row at `oauth/<id>` with col `oauth`. `loadDocs` only reads workspace collections, so these never reach the browser. Access tokens last an hour, refresh tokens rotate on every use and expire after 90 days unused. Codes are single use: a replayed code deletes its connection.
+* `/hq/api/connections`: list and disconnect (your own; the owner sees and can cut everyone's). Deleting the row cuts Claude off at its next request.
+* Who may connect: the owner, and linked teammates whose role has **Ask Claude** (`ai`). Checked when signing in, on every refresh and on every tool call, so turning the permission off stops Claude straight away.
+* Dates in tools use `HQ_TIMEZONE` (default America/New_York).
+
 ## Local development
 
 `npm run dev`, then open `http://localhost:3000/hq` and sign in with your `/admin` login. On an empty workspace the owner's first visit loads `data/live-export.json`.
@@ -88,7 +101,7 @@ If the local dev schema push makes an existing login a Team account, set it back
 ## Next steps
 
 1. **Windsor.ai**: add `/hq/api/windsor` holding the API key in a server env var, and give `platform.js` an `mcp` with `callTool('Windsor.ai', tool, input)` resolving `{ payload }` for `get_connectors`, `get_fields`, `get_data`. Then update the Windsor copy in `app.js` (search "server_not_connected").
-2. **Claude**: add `/hq/api/claude` calling the Anthropic API with the key on the server, and give `platform.js` a `sample(input, { onText })` resolving `{ text }`.
+2. **Ask Claude inside HQ**: the in-app drawer still needs `/hq/api/claude` calling the Anthropic API with a server key (billed per use), plus `sample(input, { onText })` in `platform.js`. Teammates can already use HQ from their own Claude through the connector above.
 3. **Email invites and password reset**: add a Payload email adapter, then send the welcome note and use Payload's forgot-password flow instead of temporary passwords.
 4. Optional: push updates over Server-Sent Events instead of polling.
 
