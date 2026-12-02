@@ -251,8 +251,8 @@ textarea.in{resize:vertical;min-height:74px}
 .picks{display:flex;flex-wrap:wrap;gap:6px}
 .picks label{cursor:pointer}
 .picks input{position:absolute;opacity:0;pointer-events:none}
-.picks span{display:inline-flex;align-items:center;gap:6px;padding:6px 11px 6px 6px;border-radius:999px;border:1px solid var(--line);background:var(--card);font-size:13px}
-.picks span.np{padding-left:11px}
+.picks input+span{display:inline-flex;align-items:center;gap:6px;padding:6px 11px 6px 6px;border-radius:999px;border:1px solid var(--line);background:var(--card);font-size:13px}
+.picks input+span.np{padding-left:11px}
 .picks input:checked+span{background:var(--ink);color:var(--light);border-color:var(--ink)}
 .picks input:checked+span .av{background:var(--light);color:var(--ink)}
 .picks input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
@@ -338,17 +338,146 @@ table.wmap td{padding-right:10px}table.wmap select.in{min-width:170px;padding:7p
 
 /* ── Responsive ── */
 @media (max-width:1180px){.g4{grid-template-columns:repeat(2,minmax(0,1fr))}.g21{grid-template-columns:1fr}.g3{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Phones and small tablets (860px and under): a slim top bar, a tab bar for the
+   four places people live in (Overview, Calendar, Clients, Board), and the
+   sidebar as a "More" sheet with the rest. The page scrolls as a page, so the
+   browser bar can collapse. */
+.topbar,.tabbar,.menu-scrim,.lanes,.only-phone{display:none}
 @media (max-width:860px){
-  .app{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}
-  .side{flex-direction:row;align-items:center;gap:14px;padding:12px 14px 4px;overflow-x:auto}
-  .seat,.sync,.ghost kbd{display:none}
-  .nav{flex-direction:row;border:0;gap:2px}.nav a{border:0;padding:6px 10px;font-size:15px;white-space:nowrap}.nav a i,.nav a em{display:none}.nav a:hover{padding-left:10px}
-  .nav a.on{background:var(--glass);border-radius:999px}
-  .side-foot{margin:0 0 0 auto;flex-direction:row}.ghost{width:auto;white-space:nowrap}
-  .panel{margin:8px}
-  .cal-wrap{overflow-x:auto}.cal,.ppl-wrap .ppl{min-width:760px}
+  html,body{height:auto}
+  body{padding-bottom:calc(70px + env(safe-area-inset-bottom))}
+  .app{display:block;height:auto}
+  .topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;position:sticky;top:0;z-index:30;
+    padding:calc(8px + env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 8px max(18px,env(safe-area-inset-left));
+    background:rgba(23,23,23,.9);-webkit-backdrop-filter:saturate(1.4) blur(12px);backdrop-filter:saturate(1.4) blur(12px)}
+  .topbar .brand .wm{height:18px}
+  .tb-btn{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;color:var(--light);background:var(--glass);border:1px solid var(--line-dark)}
+  .tb-btn svg{width:19px;height:19px}
+  .tb-btn:active{background:rgba(237,237,235,.16)}
+
+  /* The sidebar, as a sheet that slides up from the tab bar */
+  .side{position:fixed;left:0;right:0;bottom:0;z-index:45;max-height:min(88dvh,680px);gap:16px;overflow:auto;overscroll-behavior:contain;
+    padding:10px max(20px,env(safe-area-inset-right)) calc(86px + env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left));
+    background:var(--dark);border-top:1px solid var(--line-dark);border-radius:22px 22px 0 0;box-shadow:0 -24px 60px rgba(0,0,0,.45);
+    transform:translateY(105%);visibility:hidden;transition:transform .32s var(--ease),visibility 0s .32s}
+  .side::before{content:"";flex:none;align-self:center;width:38px;height:4px;border-radius:2px;background:var(--line-dark)}
+  body.menu-open .side{transform:none;visibility:visible;transition:transform .32s var(--ease)}
+  .side .brand{display:none}
+  .nav a{padding:10px 4px;font-size:19px}
+  .nav a:hover{padding-left:4px}
+  .ghost{padding:12px 16px;font-size:14px}
+  .ghost kbd{display:none}
+  #signout{padding:10px 4px;font-size:13px}
+  .menu-scrim{display:block;position:fixed;inset:0;z-index:44;background:rgba(0,0,0,.5);opacity:0;pointer-events:none;transition:opacity .25s}
+  body.menu-open .menu-scrim{opacity:1;pointer-events:auto}
+  body.menu-open{overflow:hidden}
+
+  /* Tab bar */
+  .tabbar{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;left:0;right:0;bottom:0;z-index:46;
+    padding:6px max(6px,env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));
+    background:rgba(23,23,23,.94);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-top:1px solid var(--line-dark)}
+  .tabbar a,.tabbar button{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:52px;border-radius:14px;
+    color:rgba(237,237,235,.5);text-decoration:none;font:500 10.5px/1 var(--font-body);letter-spacing:.01em;-webkit-tap-highlight-color:transparent;transition:color .2s}
+  .tabbar svg{width:23px;height:23px}
+  .tabbar .on{color:var(--light)}
+  .tabbar .on::before{content:"";position:absolute;top:2px;width:4px;height:4px;border-radius:50%;background:var(--accent)}
+  .tabbar a:active,.tabbar button:active{background:var(--glass)}
+  .tabbar .badge{position:absolute;top:5px;left:calc(50% + 7px);min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--accent);color:#fff;font:600 10px/16px var(--font-body);font-style:normal;text-align:center}
+
+  .panel{margin:0 6px;overflow:visible;border-radius:20px;min-height:calc(100dvh - 140px);scroll-behavior:auto}
+  .cal-wrap{overflow-x:auto}.cal{min-width:680px}.ppl-wrap .ppl{min-width:760px}
+  .tabs{scrollbar-width:none}.tabs::-webkit-scrollbar{display:none}
+  .drawer{inset:0;width:auto;border:0;border-radius:0;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
+  .toasts{bottom:calc(84px + env(safe-area-inset-bottom));width:calc(100% - 32px)}
 }
-@media (max-width:640px){.g2,.g3,.g4{grid-template-columns:1fr}.form{grid-template-columns:1fr}.kv{grid-template-columns:90px 1fr}}
+
+/* Phones (640px and under) */
+@media (max-width:640px){
+  .only-phone{display:block}
+  .wrap{padding:0 14px 28px}
+  .sec{padding-top:18px;margin-bottom:16px}
+  .head{gap:14px;margin-bottom:18px}
+  h1{font-size:clamp(27px,8vw,32px)}
+  .card{padding:16px}
+  .notice{padding:10px 12px;font-size:12.5px}
+  .g2,.g3{grid-template-columns:1fr}
+  .g4{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .form{grid-template-columns:1fr}
+  .kv{grid-template-columns:90px 1fr}
+
+  /* Stat tiles, two across */
+  .kpi h3{font-size:10.5px;letter-spacing:.06em;margin-bottom:10px}
+  .kpi .v{font-size:clamp(24px,7.2vw,30px)}
+  .kpi .foot{flex-direction:column;align-items:flex-start;gap:8px;font-size:11.5px}
+  .kpi .spark{width:auto;max-width:100%;height:26px}
+
+  /* Lists */
+  .li{gap:10px;padding:12px 0}
+  .li .st{font-size:11px;padding:4px 8px}
+  /* Assignment rows: avatars, then the title with its status underneath, so titles get the full width */
+  button.li{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:10px;row-gap:6px;align-items:start}
+  button.li > .t,button.li > .st{grid-column:2}
+  button.li > .st{justify-self:start}
+  button.li > .avs,button.li > .av{margin-top:1px}
+
+  /* Calendar as a list of days */
+  .hint{display:none}
+  .agenda{display:flex;flex-direction:column;gap:18px}
+  .ag-h{display:flex;align-items:center;gap:8px;min-height:34px;margin:0 2px 8px;font-size:13.5px}
+  .ag-h b{font-weight:500}
+  .ag-h .tag{font-size:10px}
+  .ag-h .mo{color:var(--accent);font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;font-weight:500}
+  .ag-h .pill{margin-left:auto}
+  .ag-day.today .ag-h b{color:var(--accent)}
+  .ag-day .none{color:var(--muted);font-size:13px;margin:0 2px}
+
+  /* Board: one column at a time */
+  .lanes{display:flex;gap:2px;padding:3px;margin-bottom:12px;border-radius:999px;background:rgba(23,23,23,.07);overflow-x:auto;scrollbar-width:none}
+  .lanes::-webkit-scrollbar{display:none}
+  .lanes button{flex:1 0 auto;padding:10px 12px;border-radius:999px;font:500 13px/1 var(--font-body);color:var(--muted);white-space:nowrap}
+  .lanes button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgba(23,23,23,.1)}
+  .lanes em{font-style:normal;font-size:11px;color:var(--grey);margin-left:5px}
+  .board{display:block;overflow:visible;padding:0}
+  .board .col{min-height:0;padding:0;background:none}
+  .board .col:not(.on),.board .col h3{display:none}
+  .tc{cursor:pointer;padding:13px 14px}
+
+  /* Tables read as stacked rows: the first cell is the title, the rest are "Label  value" */
+  .tw table:not(.matrix),.tw table:not(.matrix) tbody{display:block}
+  .tw table:not(.matrix) thead{display:none}
+  .tw table:not(.matrix) tr{display:flex;flex-direction:column;gap:7px;padding:14px 0;border-top:1px solid var(--line)}
+  .tw table:not(.matrix) tbody tr:first-child{border-top:0;padding-top:2px}
+  .tw table:not(.matrix) td{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:4px 8px;min-width:0;padding:0;border:0;text-align:right}
+  .tw table:not(.matrix) td::before{content:attr(data-l);flex:none;font:500 10.5px/1.3 var(--font-body);letter-spacing:.07em;text-transform:uppercase;color:var(--muted);text-align:left;margin-right:auto;padding-right:10px}
+  .tw table:not(.matrix) td:not([data-l]){justify-content:flex-start}
+  .tw table:not(.matrix) td:first-child{justify-content:flex-start;text-align:left;font-size:15px}
+  .tw table:not(.matrix) td:first-child::before,.tw table:not(.matrix) td:not([data-l])::before{display:none}
+  .tw table:not(.matrix) td:empty{display:none}
+  .tw table:not(.matrix) td > *{min-width:0}
+  .tw table:not(.matrix) td[style]{width:auto!important}
+  .tw table:not(.matrix) td > .bar{flex:0 1 140px}
+  table.clients .hide-sm{display:flex}
+  table.clients tbody tr:hover td{background:none}
+  .tw:has(> table.matrix){display:none}
+  .perms-sm{color:var(--muted);font-size:12.5px;margin:-2px 0 10px}
+
+  /* Forms and dialogs as bottom sheets, with the actions pinned */
+  .scrim{align-items:end;justify-items:stretch;padding:24px 0 0}
+  .modal,.modal.wide{width:100%;max-height:calc(100dvh - 24px);overflow:auto;overscroll-behavior:contain;border-radius:22px 22px 0 0;padding:18px 18px 0;animation:sheet .3s var(--ease)}
+  .modal:not(:has(.acts)){padding-bottom:calc(20px + env(safe-area-inset-bottom))}
+  .form .acts{position:sticky;bottom:0;z-index:1;margin:4px -18px 0;padding:12px 18px calc(12px + env(safe-area-inset-bottom));background:var(--light);border-top:1px solid var(--line)}
+  .pal .res{max-height:62dvh}
+}
+@keyframes sheet{from{transform:translateY(48px);opacity:.3}to{transform:none;opacity:1}}
+
+/* Fingers, not cursors: bigger targets, and 16px fields so iOS doesn't zoom in */
+@media (pointer:coarse){
+  .in,textarea.in,select.in,select.pill,.drawer input{font-size:16px}
+  .pill.sm{min-height:34px;padding:8px 12px}
+  .icon{width:40px;height:40px}
+  .tabs button{padding:13px 14px}
+  .picks input+span{padding-top:8px;padding-bottom:8px}
+}
 
 /* ── Clients list view ── */
 table.clients td{padding-top:10px;padding-bottom:10px}
@@ -357,4 +486,4 @@ table.clients .mono.sm{width:30px;height:30px;border-radius:8px;font-size:12px}
 table.clients .cl-name{color:inherit;text-decoration:none}
 table.clients .late{color:var(--crit);font-weight:500}
 table.clients tbody tr:hover td{background:rgba(23,23,23,.025)}
-@media (max-width:860px){table.clients .hide-sm{display:none}}
+@media (min-width:641px) and (max-width:860px){table.clients .hide-sm{display:none}}

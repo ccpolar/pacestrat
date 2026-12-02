@@ -243,10 +243,13 @@ function draw() {
     : ME.known && !isOwner() && !meId() ? claimNotice()
     : ex && !UI.hideNotice && isOwner() ? `<div class="notice"><b>Example workspace.</b><span>Clients, people and performance numbers are placeholders. Edit them into your own, or clear them and start clean.</span><button data-a="clearExamples">Clear examples</button><button data-a="hideNotice">Dismiss</button></div>` : '';
   const body = !UI.loaded ? `<div class="sec"><span class="slash">/////</span><span class="lbl">Pace HQ</span></div><div class="empty"><b>${UI.sync === 'slow' ? 'Still reaching the workspace' : 'Setting the table'}</b>${UI.sync === 'slow' ? 'Saved data can\'t be reached yet. This page keeps trying.' : 'Loading clients, assignments and reports.'}</div>` : (VIEWS[UI.route] || VIEWS.overview)();
-  $('#view').innerHTML = notice + body; gateControls($('#view'));
-  $$('.nav a').forEach(a => a.classList.toggle('on', a.dataset.r === (UI.route === 'client' ? 'clients' : UI.route)));
+  $('#view').innerHTML = notice + body; gateControls($('#view')); labelTables($('#view'));
+  const here = UI.route === 'client' ? 'clients' : UI.route;
+  $$('.nav a, .tabbar a').forEach(a => a.classList.toggle('on', a.dataset.r === here));
+  $('.tabbar [data-a=menu]').classList.toggle('on', !['overview', 'calendar', 'clients', 'board'].includes(here));
   const open = taskList().filter(t => t.status !== 'done').length, nc = Object.keys(S.clients).length;
   const nreq = isOwner() ? Object.values(S.claims).filter(c => S.team[c.member] && !S.team[c.member].uid).length : 0; $('#n-settings').textContent = nreq || '';
+  $('#n-more').hidden = !nreq; $('#n-more').textContent = nreq || '';
   $('#n-clients').textContent = nc || ''; $('#n-board').textContent = open || '';
   $('#seat').textContent = !UI.loaded ? 'Setting the table' : nc ? `${nc} client${nc === 1 ? '' : 's'} at the table` : 'The table is open';
   const sy = $('#sync'), lab = { ok: ['Saved to shared workspace', 'ok'], connecting: ['Connecting', ''], slow: ['Reconnecting', 'bad'], bad: ['Connection trouble', 'bad'], readonly: ['View only', ''], none: ['Not saving in this view', 'bad'] }[UI.sync];
@@ -261,13 +264,31 @@ function draw() {
 function route() {
   const h = location.hash.slice(1) || 'overview';
   if (h.startsWith('client-')) { UI.route = 'client'; UI.client = h.slice(7); UI.tab = UI.nextTab || 'performance'; UI.nextTab = null; } else UI.route = VIEWS[h] ? h : 'overview';
-  $('.panel').scrollTop = 0; closeModal(); render(true);
+  $('.panel').scrollTop = 0; window.scrollTo(0, 0); closeModal(); menu(false); render(true);
 }
 const go = h => { if (location.hash === h) route(); else location.hash = h; };
+
+/* ── Phones: the sidebar is the "More" sheet, tables read as stacked rows ── */
+const PHONE = matchMedia('(max-width: 640px)'), TOUCH = matchMedia('(hover: none), (pointer: coarse)');
+PHONE.addEventListener('change', () => render(true));
+function menu(open) {
+  document.body.classList.toggle('menu-open', open);
+  const b = $('.tabbar [data-a=menu]'); if (b) b.setAttribute('aria-expanded', open);
+}
+ACT.menu = () => menu(!document.body.classList.contains('menu-open'));
+// Each cell carries its column name, so a narrow screen can show "Label  value" rows instead of a cut-off table.
+function labelTables(root) {
+  $$('.tw table:not(.matrix)', root).forEach(tb => {
+    const hs = $$('thead th', tb).map(th => th.textContent.trim());
+    $$('tbody tr', tb).forEach(tr => [...tr.children].forEach((td, i) => { if (hs[i]) td.dataset.l = hs[i]; }));
+  });
+}
 function modal(html, cls = '') {
   $('#modal').innerHTML = `<div class="scrim" data-a="scrim"><div class="modal ${cls}" role="dialog" aria-modal="true">${html}</div></div>`;
-  gateControls($('#modal'));
-  const f = $('#modal [autofocus]') || $('#modal input:not([type=hidden]):not([type=checkbox]),#modal textarea,#modal select'); if (f) f.focus();
+  gateControls($('#modal')); labelTables($('#modal')); menu(false);
+  const f = $('#modal [autofocus]') || $('#modal input:not([type=hidden]):not([type=checkbox]),#modal textarea,#modal select');
+  // On touch screens a focused field opens the keyboard over the form, so only search starts focused there.
+  if (f && (!TOUCH.matches || cls === 'pal')) f.focus();
 }
 const closeModal = () => { $('#modal').innerHTML = ''; };
 function toast(msg) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; $('#toasts').append(t); setTimeout(() => t.remove(), 4200); }
@@ -294,7 +315,7 @@ document.addEventListener('change', e => { const el = e.target.closest('[data-c]
 document.addEventListener('submit', e => { e.preventDefault(); const f = e.target, fn = FORMS[f.dataset.f]; if (fn) { if (f.dataset.f !== 'report' ? !allowed(f.dataset.f) : !can('reports')) return toast(NOPE); fn(Object.fromEntries(new FormData(f)), f); } });
 document.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); ACT.palette(); }
-  else if (e.key === 'Escape') { if ($('#modal').innerHTML) closeModal(); else if ($('#drawer').innerHTML) ACT.closeAsk(); }
+  else if (e.key === 'Escape') { if (document.body.classList.contains('menu-open')) menu(false); else if ($('#modal').innerHTML) closeModal(); else if ($('#drawer').innerHTML) ACT.closeAsk(); }
 });
 document.addEventListener('toggle', e => { const d = e.target; if (d.dataset && d.dataset.int) UI.openInt[d.dataset.int] = d.open; }, true);
 const picked = (form, name) => $$(`input[name="${name}"]:checked`, form).map(i => i.value);
@@ -373,11 +394,21 @@ VIEWS.calendar = () => {
     if (un.some(l => l.length) && !c.who) cells += `<div class="who"><span><b>Unassigned</b><small>Needs an owner</small></span></div>` + days.map((k, i) => `<div class="day" style="border-top:1px solid var(--line);min-height:72px;${A.includes('cursor') ? 'cursor:default' : ''}" ${A.includes('newtask') ? A : ''}data-date="${k}" data-drop="${k}">${un[i].map(x => chip(x)).join('')}</div>`).join('');
     grid = people.length ? `<div class="cal-wrap ppl-wrap"><div class="cal"><div class="ppl">${cells}</div></div></div>` : `<div class="empty"><b>No teammates yet</b>Add people in Team to plan the week by person.</div>`;
   }
+  // Phones: the month or week reads as a list of days, not a grid to pan around.
+  if (PHONE.matches) {
+    const from = c.mode === 'month' ? new Date(y, cur.getMonth(), 1) : monday(cur), to = c.mode === 'month' ? new Date(y, cur.getMonth() + 1, 0) : addD(monday(cur), 6);
+    const days = []; for (let d = from; d <= to; d = addD(d, 1)) { const k = iso(d); if ((by[k] || []).length || k === t || mo[k]) days.push(k); }
+    grid = days.length ? `<div class="agenda">${days.map(k => `<section class="ag-day${k === t ? ' today' : ''}${k < t ? ' past' : ''}"><div class="ag-h"><b>${fD(k, { weekday: 'short', month: 'short', day: 'numeric' })}</b>${k === t ? '<span class="tag">Today</span>' : ''}${mo[k] ? `<span class="mo">${esc(mo[k])}</span>` : ''}${can('tasks') ? `<button class="pill sm" data-a="newtask" data-date="${k}" aria-label="Add an assignment on ${fD(k, { month: 'long', day: 'numeric' })}">Add</button>` : ''}</div>${(by[k] || []).length ? `<div class="card"><div class="list">${by[k].map(x => taskRow(x)).join('')}</div></div>` : '<p class="none">Nothing due.</p>'}</section>`).join('')}</div>`
+      : `<div class="empty"><b>Nothing scheduled</b>No assignments ${c.mode === 'month' ? 'this month' : 'this week'}${c.who || c.client || c.type ? ' for these filters' : ''}.</div>`;
+  }
+  const hint = !can('tasks') ? (TOUCH.matches ? 'Tap an assignment to see it.' : 'Click an assignment to see it.')
+    : TOUCH.matches ? 'Tap a day to add. Open an assignment to change its date or who is on it.'
+    : `Click a day to add. Drag to reschedule${c.mode === 'week' ? ' or hand off to someone else' : ''}.`;
   return sec('Calendar', '02') + `<div class="head"><h1>${title}</h1><div class="row"><button class="icon" data-a="calNav" data-d="-1" aria-label="Previous">‹</button><button class="pill" data-a="calNav" data-d="0">Today</button><button class="icon" data-a="calNav" data-d="1" aria-label="Next">›</button>
-    <span class="seg"><button class="${c.mode === 'month' ? 'on' : ''}" data-a="calMode" data-m="month">Month</button><button class="${c.mode === 'week' ? 'on' : ''}" data-a="calMode" data-m="week">Week by person</button></span>
+    <span class="seg"><button class="${c.mode === 'month' ? 'on' : ''}" data-a="calMode" data-m="month">Month</button><button class="${c.mode === 'week' ? 'on' : ''}" data-a="calMode" data-m="week">${PHONE.matches ? 'Week' : 'Week by person'}</button></span>
     ${can('tasks') ? '<button class="btn plus" data-a="newtask">New assignment</button>' : ''}</div></div>
   <div class="row" style="margin-bottom:12px"><select class="pill" id="f-who" data-c="calF" data-k="who" aria-label="Filter by person">${opts(teamMap(), c.who, 'Everyone')}</select><select class="pill" id="f-client" data-c="calF" data-k="client" aria-label="Filter by client">${opts({ ...clientMap(), _hq: 'Agency (no client)' }, c.client, 'All clients')}</select><select class="pill" id="f-type" data-c="calF" data-k="type" aria-label="Filter by type">${opts(TYPES, c.type, 'All types')}</select>
-    <span style="color:var(--muted);font-size:12.5px;margin-left:auto">${can('tasks') ? `Click a day to add. Drag to reschedule${c.mode === 'week' ? ' or hand off to someone else' : ''}.` : 'Click an assignment to see it.'}</span></div>${grid}`;
+    <span class="hint" style="color:var(--muted);font-size:12.5px;margin-left:auto">${hint}</span></div>${grid}`;
 };
 ACT.calNav = el => { const c = UI.cal, d = +el.dataset.d, cur = isDate(c.cursor) ? pd(c.cursor) : new Date(); c.cursor = d === 0 ? null : iso(c.mode === 'month' ? new Date(cur.getFullYear(), cur.getMonth() + d, 1) : addD(cur, d * 7)); render(true); };
 ACT.calMode = el => { UI.cal.mode = el.dataset.m; render(true); };
@@ -419,12 +450,15 @@ document.addEventListener('drop', e => {
 /* ── Board ──────────────────────────────────────────────────────────── */
 VIEWS.board = () => {
   const b = UI.board, list = taskList().filter(x => (!b.who || arr(x.who).includes(b.who)) && (!b.client || x.client === b.client)), cut = iso(addD(new Date(), -14));
-  const cols = Object.entries(STATUS).map(([k, label]) => { const items = list.filter(x => (STATUS[x.status] ? x.status : 'todo') === k && (k !== 'done' || x.date >= cut)); if (k === 'done') items.reverse();
-    return `<div class="col" data-dropst="${k}"><h3>${label}<span>${items.length}</span></h3>${items.map(x => `<button class="tc ${isLate(x) ? 'late' : ''}" draggable="${canTask(x)}" data-a="task" data-id="${x.id}"><span class="ty ${x.type === 'launch' ? 'launch' : ''}">${esc(cName(x.client))} · ${TYPES[x.type] || 'Task'}</span><b>${esc(x.title)}</b><span class="meta"><span class="due">${when(x)}</span>${avs(x.who)}</span></button>`).join('') || `<div class="empty" style="border:0;padding:18px 6px">Nothing here.</div>`}</div>`; }).join('');
+  const lane = STATUS[b.lane] ? b.lane : 'todo', counts = {};
+  const cols = Object.entries(STATUS).map(([k, label]) => { const items = list.filter(x => (STATUS[x.status] ? x.status : 'todo') === k && (k !== 'done' || x.date >= cut)); if (k === 'done') items.reverse(); counts[k] = items.length;
+    return `<div class="col${k === lane ? ' on' : ''}" data-dropst="${k}"><h3>${label}<span>${items.length}</span></h3>${items.map(x => `<button class="tc ${isLate(x) ? 'late' : ''}" draggable="${canTask(x)}" data-a="task" data-id="${x.id}"><span class="ty ${x.type === 'launch' ? 'launch' : ''}">${esc(cName(x.client))} · ${TYPES[x.type] || 'Task'}</span><b>${esc(x.title)}</b><span class="meta"><span class="due">${when(x)}</span>${avs(x.who)}</span></button>`).join('') || `<div class="empty" style="border:0;padding:18px 6px">Nothing here.</div>`}</div>`; }).join('');
   const openN = list.filter(x => x.status !== 'done').length;
-  return sec('Board', '04') + `<div class="head"><h1>${openN} open. <span class="dim">${can('tasks') ? 'Drag a card to move it along.' : can('ownTasks') ? 'Drag your own cards to move them along.' : 'Everything in flight.'}</span></h1><div class="row"><select class="pill" id="b-who" data-c="boardF" data-k="who" aria-label="Filter by person">${opts(teamMap(), b.who, 'Everyone')}</select><select class="pill" id="b-client" data-c="boardF" data-k="client" aria-label="Filter by client">${opts(clientMap(), b.client, 'All clients')}</select><button class="btn plus" data-a="newtask">New assignment</button></div></div><div class="board">${cols}</div>`;
+  return sec('Board', '04') + `<div class="head"><h1>${openN} open. <span class="dim">${TOUCH.matches && (can('tasks') || can('ownTasks')) ? 'Tap a card to move it along.' : can('tasks') ? 'Drag a card to move it along.' : can('ownTasks') ? 'Drag your own cards to move them along.' : 'Everything in flight.'}</span></h1><div class="row"><select class="pill" id="b-who" data-c="boardF" data-k="who" aria-label="Filter by person">${opts(teamMap(), b.who, 'Everyone')}</select><select class="pill" id="b-client" data-c="boardF" data-k="client" aria-label="Filter by client">${opts(clientMap(), b.client, 'All clients')}</select><button class="btn plus" data-a="newtask">New assignment</button></div></div>
+  <div class="lanes" role="tablist" aria-label="Show column">${Object.entries(STATUS).map(([k, l]) => `<button role="tab" aria-selected="${k === lane}" class="${k === lane ? 'on' : ''}" data-a="boardLane" data-l="${k}">${l}<em>${counts[k]}</em></button>`).join('')}</div><div class="board">${cols}</div>`;
 };
 CHG.boardF = el => { UI.board[el.dataset.k] = el.value; render(true); };
+ACT.boardLane = el => { UI.board.lane = el.dataset.l; render(true); };
 
 /* ── Clients ────────────────────────────────────────────────────────── */
 VIEWS.clients = () => {
@@ -791,9 +825,9 @@ VIEWS.settings = () => {
   let body = '';
   if (tab === 'roles') {
     const cards = roles.map(r => { const on = PERMS.filter(([k]) => r.perms && r.perms[k]).length;
-      return `<div class="card rcard"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b>${esc(r.name)}</b>${O ? `<button class="pill sm" data-a="editrole" data-id="${r.id}">Edit</button>` : ''}</div><p>${esc(r.desc || 'No description yet.')}</p><div class="row" style="justify-content:space-between;font-size:12.5px;color:var(--muted)"><span>${on} of ${PERMS.length} permissions</span><span>${avs(team.filter(m => m.roleId === r.id).map(m => m.id), 4) || ''} ${counts[r.id]} ${counts[r.id] === 1 ? 'person' : 'people'}</span></div></div>`; }).join('');
+      return `<div class="card rcard"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><b>${esc(r.name)}</b>${O ? `<button class="pill sm" data-a="editrole" data-id="${r.id}">Edit</button>` : ''}</div><p>${esc(r.desc || 'No description yet.')}</p><p class="only-phone perms-sm">${esc(PERMS.filter(([k]) => r.perms && r.perms[k]).map(([, l]) => l).join(', ') || 'No permissions yet.')}</p><div class="row" style="justify-content:space-between;font-size:12.5px;color:var(--muted)"><span>${on} of ${PERMS.length} permissions</span><span>${avs(team.filter(m => m.roleId === r.id).map(m => m.id), 4) || ''} ${counts[r.id]} ${counts[r.id] === 1 ? 'person' : 'people'}</span></div></div>`; }).join('');
     const matrix = `<div class="card tw"><table class="matrix"><thead><tr><th>Permission</th>${roles.map(r => `<th class="c">${O ? `<button class="rh" data-a="editrole" data-id="${r.id}">${esc(r.name)}</button>` : esc(r.name)}<small>${counts[r.id]} ${counts[r.id] === 1 ? 'person' : 'people'}</small></th>`).join('')}</tr></thead><tbody>${PERMS.map(([k, l, d]) => `<tr><td><b>${l}</b><br><small style="color:var(--muted)">${d}</small></td>${roles.map(r => `<td class="c">${O ? `<input type="checkbox" class="pm" id="rp-${r.id}-${k}" data-c="rolePerm" data-id="${r.id}" data-p="${k}" ${r.perms && r.perms[k] ? 'checked' : ''} aria-label="${esc(r.name)}: ${l}">` : r.perms && r.perms[k] ? '<span class="yes" aria-label="Yes">●</span>' : '<span class="no" aria-label="No">–</span>'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
-    body = roles.length ? `<div class="row" style="justify-content:space-between;margin-bottom:14px"><p class="sublead" style="margin:0">${O ? 'Tick a box and it changes for everyone with that role, right away.' : 'What each role can see and change. Only the page owner can change these.'}</p>${O ? '<button class="btn plus" data-a="newrole">New role</button>' : ''}</div>
+    body = roles.length ? `<div class="row" style="justify-content:space-between;margin-bottom:14px"><p class="sublead" style="margin:0">${O ? (PHONE.matches ? 'Tap Edit on a role to change what it can do. It changes for everyone with that role, right away.' : 'Tick a box and it changes for everyone with that role, right away.') : 'What each role can see and change. Only the page owner can change these.'}</p>${O ? '<button class="btn plus" data-a="newrole">New role</button>' : ''}</div>
       <div class="grid g3" style="margin-bottom:12px">${cards}</div>${matrix}${noRole.length ? `<p class="sublead" style="margin-top:14px;font-size:13px">${esc(names(noRole.map(m => m.id)))} ${noRole.length === 1 ? 'has' : 'have'} no role yet, so ${noRole.length === 1 ? 'they' : 'they'} can only look around. Set one in People.</p>` : ''}`
       : `<div class="empty"><b>No roles yet</b>${O ? 'Create roles to control what each teammate can see and change. Until then, every linked teammate can do everything.<div style="margin-top:14px"><button class="btn plus" data-a="newrole">New role</button></div>' : 'The page owner hasn\'t set up roles yet.'}</div>`;
   } else if (tab === 'people') {

@@ -77,6 +77,17 @@ Documents with `example: true` are example data, removed by **Clear examples**.
 * No roles at all means every linked teammate can do everything, same as the app.
 * Reading: every linked teammate reads the whole workspace. `perf` and `money` are hidden by the page, not the server. Strip those fields in `readable()` if that matters.
 
+## Phones and tablets
+
+At 860px and under the sidebar is hidden behind a bottom tab bar (Overview, Calendar, Clients, Board, More) and a slim top bar with search. "More" slides the sidebar up as a sheet. The page scrolls as a document, not inside `.panel`. At 640px and under:
+
+* The calendar renders as a list of days (`.agenda`), not the month or week grid.
+* The board shows one status at a time, switched with `.lanes`.
+* Tables inside `.tw` become stacked rows. `labelTables()` copies each column heading onto its cells as `data-l`, so new tables get this for free. The permission matrix is hidden; role cards list their permissions instead.
+* Modals open as bottom sheets with the Save row pinned.
+
+Use `PHONE` (640px) and `TOUCH` (no hover, or a coarse pointer) in app.js when markup or copy has to differ. Drag and drop doesn't work on touch screens, so copy there says "tap". Check new screens at 390px and 360px.
+
 ## Claude connector (MCP)
 
 Teammates add Pace HQ to their own Claude app (Settings → Connectors → Add custom connector, URL `https://<site>/hq/mcp`) and use it on their own Claude plan. No Anthropic API key is involved. HQ is both the MCP server and the OAuth 2.1 server that signs Claude in. The steps are shown in HQ under Settings → Claude.
