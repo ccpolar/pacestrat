@@ -1,0 +1,93 @@
+{
+ "roles/admin": {
+  "desc": "Runs the agency day to day. Everything but the team.",
+  "name": "Admin",
+  "order": 0,
+  "perms": {
+   "ai": true,
+   "assets": true,
+   "clients": true,
+   "integrations": true,
+   "money": true,
+   "ownTasks": true,
+   "perf": true,
+   "removeClients": true,
+   "reports": true,
+   "tasks": true
+  }
+ },
+ "roles/lead": {
+  "desc": "Owns client relationships and the plan.",
+  "name": "Account lead",
+  "order": 1,
+  "perms": {
+   "ai": true,
+   "assets": true,
+   "clients": true,
+   "integrations": false,
+   "money": true,
+   "ownTasks": true,
+   "perf": true,
+   "removeClients": false,
+   "reports": true,
+   "tasks": true
+  }
+ },
+ "roles/specialist": {
+  "desc": "Media buying, email and SMS.",
+  "name": "Specialist",
+  "order": 2,
+  "perms": {
+   "ai": true,
+   "assets": true,
+   "clients": true,
+   "integrations": true,
+   "money": true,
+   "ownTasks": true,
+   "perf": true,
+   "removeClients": false,
+   "reports": false,
+   "tasks": false
+  }
+ },
+ "roles/creative": {
+  "desc": "Design, video and creative production.",
+  "name": "Creative",
+  "order": 3,
+  "perms": {
+   "ai": true,
+   "assets": true,
+   "clients": false,
+   "integrations": false,
+   "money": false,
+   "ownTasks": true,
+   "perf": false,
+   "removeClients": false,
+   "reports": false,
+   "tasks": false
+  }
+ },
+ "roles/contractor": {
+  "desc": "Freelancers on specific assignments.",
+  "name": "Contractor",
+  "order": 4,
+  "perms": {
+   "ai": false,
+   "assets": false,
+   "clients": false,
+   "integrations": false,
+   "money": false,
+   "ownTasks": true,
+   "perf": false,
+   "removeClients": false,
+   "reports": false,
+   "tasks": false
+  }
+ },
+ "integrations/google": {
+  "status": "setup",
+  "steps": {
+   "0": false
+  }
+ }
+}

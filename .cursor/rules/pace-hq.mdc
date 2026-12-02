@@ -1,0 +1,14 @@
+---
+description: Pace HQ internal workspace (the /hq folder and its routes)
+globs: hq/**, src/app/(hq)/**, src/lib/hq.ts, src/lib/hq-files.ts, src/lib/access.ts
+alwaysApply: false
+---
+Read hq/CURSOR.md before changing anything in Pace HQ.
+
+* The browser app (hq/) is plain HTML, CSS and JavaScript. No framework and no build step.
+* app.js reaches the backend only through window.claude.use(name) (db, user, assets, mcp, sample). Browser-side backend code goes in hq/platform.js, server code in src/app/(hq)/hq/api and src/lib/hq.ts. Never in app.js.
+* Permissions are enforced on the server in src/lib/hq.ts. If you add a write in app.js, make sure canWrite() allows it for the right roles.
+* hq/ is deliberately not in public/: everything there is served only to signed-in accounts.
+* Keep API keys (Windsor, Anthropic) on the server only, in env vars.
+* Brand: black #171717, red #EF4136, Helvetica Neue. Tokens are the :root block in hq/styles.css.
+* User facing copy: no em dashes, en dashes or spaced hyphens used as separators.

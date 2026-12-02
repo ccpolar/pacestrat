@@ -1,0 +1,97 @@
+# Pace HQ
+
+Pace's internal workspace at **pacestrat.com/hq**: overview, calendar with assignments, client hubs (assets, info, links, work), board, reports, integrations, team, roles and logins. Signed-in accounts only.
+
+It started as a Claude artifact. The browser app is still plain HTML, CSS and JavaScript with no build step. It now runs on the site's own Next.js + Payload backend.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `hq/index.html` | The app shell. The server writes who is signed in into `<!--PACE_ME-->`. |
+| `hq/login.html` | The sign-in page at `/hq/login`. |
+| `hq/styles.css` | All styles. Brand tokens are the `:root` block at the top. |
+| `hq/app.js` | The whole app. Vanilla JS. |
+| `hq/platform.js` | The only browser file that talks to the server. Gives `app.js` its five services. |
+| `hq/data/live-export.json` | What was saved in the Claude version (the five roles). Loaded on the owner's first visit to an empty workspace. |
+| `hq/data/example-workspace.json` | Example clients, team, assignments and numbers, for testing. |
+| `src/app/(hq)/hq/**` | The routes: shell, login, the gated static files and `/hq/api/*`. |
+| `src/lib/hq.ts` | Server rules: who can read and write what. |
+| `src/lib/access.ts` | Admin vs Team accounts, shared with the site CMS. |
+
+`hq/` is not in `public/`, so none of it is served to anyone who isn't signed in. `next.config.mjs` ships the folder with the functions that read it.
+
+## Logins
+
+Every login is a Payload user (`users` collection), the same accounts as `/admin`. The **Account type** field splits them:
+
+* **Admin**: edits the website in `/admin` and owns Pace HQ (sees and changes everything there).
+* **Team**: Pace HQ only. Sent to "unauthorized" at `/admin`, and blocked from site content in the API.
+
+New logins default to Team. Accounts that existed before HQ were set to Admin by the migration.
+
+**Inviting someone:** in HQ, Team, add the teammate with their email, then click **Create login**. HQ shows a temporary password once, plus a welcome note to copy. They sign in at `/hq/login`, add a photo and name, and set their own password in the welcome screen. If someone forgets their password, the owner opens **Set up login** on their card and makes a new temporary one. There is no email sending yet.
+
+A login is linked to a team seat when the seat's email matches the login's email, or when the owner links it by hand. A Team login with no seat sees only the team and roles, so it can pick a seat for the owner to confirm. It can't see any client data.
+
+## How app.js talks to the server
+
+`app.js` asks for five services with `window.claude.use(name)`, the interface from the artifact. `platform.js` provides them:
+
+| Service | Backed by |
+|---|---|
+| `db` | `/hq/api/db`. GET returns every document the account may read, plus a `rev`. PUT writes one, DELETE removes one. POST (owner only) loads many at once. Other people's changes arrive by polling every 5 seconds while the tab is visible. |
+| `user` | `window.PACE_ME`, `/hq/api/users` (names, search), `/hq/api/invite` (owner: create login or new temporary password), Payload's `PATCH /api/users/:id` (own password) and `/api/users/logout`. |
+| `assets` | Uploads go to the private `hq-files` collection (R2 in production, `media/hq` locally). The app stores the id and opens `/hq/api/file/<id>`. |
+| `mcp` | `null` for now. Windsor.ai panels say it isn't connected. |
+| `sample` | `null` for now. Ask Claude and "Draft with Claude" stay hidden. |
+
+Keep this interface. New backend code goes in `platform.js` or server routes, never in `app.js`.
+
+## Data model
+
+Every document is a row in the hidden `hq-docs` collection: `path` (for example `clients/nightshift`), `col` and `data` (JSON). Its REST API is closed. Only `/hq/api/*` reads and writes it.
+
+| Path | Fields |
+|---|---|
+| `team/{id}` | `name`, `role` (job title), `roleId`, `email` (login email), `invitedAt`, `uid` (linked account id, optional), `order` |
+| `roles/{id}` | `name`, `desc`, `order`, `perms` with ten booleans: `tasks, ownTasks, clients, assets, removeClients, perf, money, reports, integrations, ai` |
+| `people/{accountId}` | A teammate's own profile: `member` (team id), `name`, `photo` (hq-files id), `joinedAt`, `updatedAt` |
+| `claims/{accountId}` | A seat request: `member`, `at` |
+| `clients/{id}` | `name, industry, status, lead, team[], channels[], since, budget, goalRoas, feePct, site, accounts{}, brief{}, notes, contacts[], assets[], links[], onboarding[]` |
+| `tasks/{id}` | `title, client, type, date, who[], status, note` |
+| `reports/{id}` | `client, name, cadence, next, to[], sections[], on` |
+| `integrations/{id}` | `status, steps{}, note`. `integrations/windsor` also has `accounts, fields, lastSync, lastResult` |
+| `metrics/{clientId}` | `start, days, ch{ meta, google, pinterest, ... : { s[], r[], o[] } }, syncedAt` |
+
+Documents with `example: true` are example data, removed by **Clear examples**.
+
+## Who can do what (enforced in `src/lib/hq.ts`)
+
+* **Owner** (Admin account): everything.
+* `team`, `roles`: owner only.
+* `claims/{id}`, `people/{id}`: only your own account id.
+* `clients`: needs `clients`. With only `assets`, you can change a client's assets list and nothing else. Deleting needs `removeClients`.
+* `tasks`: `tasks` for anything. With only `ownTasks`, you can update assignments you're on, but not reassign or delete them.
+* `reports`: `reports`. `integrations` and `metrics`: `integrations`.
+* No roles at all means every linked teammate can do everything, same as the app.
+* Reading: every linked teammate reads the whole workspace. `perf` and `money` are hidden by the page, not the server. Strip those fields in `readable()` if that matters.
+
+## Local development
+
+`npm run dev`, then open `http://localhost:3000/hq` and sign in with your `/admin` login. On an empty workspace the owner's first visit loads `data/live-export.json`.
+
+Owner console helpers: `paceDev.loadExample()` replaces the workspace with the example one, `paceDev.loadLive()` adds the live export, `paceDev.dump()` shows everything.
+
+If the local dev schema push makes an existing login a Team account, set it back to Admin in `/admin`, Users, or in SQLite: `update users set account_type='admin'`.
+
+## Next steps
+
+1. **Windsor.ai**: add `/hq/api/windsor` holding the API key in a server env var, and give `platform.js` an `mcp` with `callTool('Windsor.ai', tool, input)` resolving `{ payload }` for `get_connectors`, `get_fields`, `get_data`. Then update the Windsor copy in `app.js` (search "server_not_connected").
+2. **Claude**: add `/hq/api/claude` calling the Anthropic API with the key on the server, and give `platform.js` a `sample(input, { onText })` resolving `{ text }`.
+3. **Email invites and password reset**: add a Payload email adapter, then send the welcome note and use Payload's forgot-password flow instead of temporary passwords.
+4. Optional: push updates over Server-Sent Events instead of polling.
+
+## Copy rules
+
+No em dashes, en dashes or spaced hyphens as separators in anything a user reads. "Page owner" is fine and means an Admin account.

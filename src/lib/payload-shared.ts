@@ -9,6 +9,8 @@ import type {
 } from 'payload'
 import { revalidatePath } from 'next/cache'
 
+import { adminOnly } from './access'
+
 /* ---------- Cache refresh ----------
    The public page is prerendered. These hooks push it out of the cache the
    moment something is published. revalidatePath only works inside a Next
@@ -85,8 +87,8 @@ export const siteGlobal = ({ slug, label, group, description, fields, anchor }: 
   // Content only leaves the server through the page renderer, which uses the
   // local API. The REST API stays private so drafts can't be read publicly.
   access: {
-    read: ({ req }) => Boolean(req.user),
-    update: ({ req }) => Boolean(req.user),
+    read: adminOnly,
+    update: adminOnly,
   },
   versions: { drafts: true, max: 25 },
   hooks: { afterChange: [revalidateGlobal] },

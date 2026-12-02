@@ -3,6 +3,7 @@ import { headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { getPayload } from 'payload'
 
+import { isAdminUser } from '@/lib/access'
 import { getRawContent } from '@/lib/content'
 
 import { Preview } from './Preview'
@@ -19,7 +20,7 @@ export default async function PreviewPage({ searchParams }: Args) {
   const h = await headers()
   const payload = await getPayload({ config })
   const { user } = await payload.auth({ headers: h })
-  if (!user) redirect('/admin/login')
+  if (!isAdminUser(user)) redirect('/admin/login')
 
   const { global, collection, id } = await searchParams
   const raw = await getRawContent({ draft: true })

@@ -165,6 +165,13 @@ export function NavClient({ brand, user, groups }: Props) {
             </span>
             <span className="sr-only"> (opens in a new tab)</span>
           </a>
+          <a className="studio-nav__row" href="/hq" target="_blank" rel="noopener">
+            <span>Open Pace HQ</span>
+            <span className="studio-round studio-round--light" aria-hidden="true">
+              <Icon name="external" size={16} />
+            </span>
+            <span className="sr-only"> (opens in a new tab)</span>
+          </a>
           <Link href="/admin/guide" className="studio-help">
             <span className="studio-help__icon" aria-hidden="true">
               <Icon name="help" size={22} />

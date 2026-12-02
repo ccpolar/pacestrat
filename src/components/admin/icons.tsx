@@ -78,4 +78,5 @@ export const entityIcon: Record<string, string> = {
   layout: 'layout',
   media: 'media',
   users: 'users',
+  'hq-files': 'media',
 }

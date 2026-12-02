@@ -1,9 +1,12 @@
 import type { CollectionConfig } from 'payload'
 
 import { imageSlot, validHref } from '../fields'
+import { adminOnly, isAdminUser, isHqUser } from '../lib/access'
 import { adminOrigin, breakpoints, revalidateDelete, revalidateDoc } from '../lib/payload-shared'
 
-const loggedIn = ({ req }: { req: { user?: unknown } }) => Boolean(req.user)
+// Site content is edited by admin accounts only. Team accounts (Pace HQ only)
+// are signed in too, so a plain "logged in" check would let them in.
+const loggedIn = adminOnly
 
 export const Projects: CollectionConfig = {
   slug: 'projects',
@@ -105,13 +108,84 @@ export const Media: CollectionConfig = {
   ],
 }
 
+type AccessArgs = { req: { user?: unknown } }
+const self = ({ req }: AccessArgs) => {
+  const u = req.user as { id?: number | string } | undefined
+  if (isAdminUser(req.user as never)) return true
+  return u?.id != null ? { id: { equals: u.id } } : false
+}
+
 export const Users: CollectionConfig = {
   slug: 'users',
   auth: true,
-  admin: { group: 'Settings', useAsTitle: 'name', defaultColumns: ['name', 'email', 'role'] },
+  admin: {
+    group: 'Settings',
+    useAsTitle: 'name',
+    defaultColumns: ['name', 'email', 'accountType', 'role'],
+    description: 'Logins for /admin and Pace HQ (/hq). Team accounts get Pace HQ only.',
+  },
+  // Team accounts can see and update their own account (name, password) and
+  // nothing else. Only admins reach /admin, create or remove logins.
+  access: {
+    admin: adminOnly,
+    read: self,
+    update: self,
+    create: adminOnly,
+    delete: adminOnly,
+  },
   fields: [
     { name: 'name', type: 'text', required: true },
+    {
+      name: 'accountType',
+      label: 'Account type',
+      type: 'select',
+      required: true,
+      // New logins default to the safer one. Accounts made before this field
+      // existed were set to admin by the migration.
+      defaultValue: 'team',
+      options: [
+        { label: 'Admin: edits the site and owns Pace HQ', value: 'admin' },
+        { label: 'Team: Pace HQ only', value: 'team' },
+      ],
+      access: { create: adminOnly, update: adminOnly },
+      admin: { position: 'sidebar' },
+    },
     { name: 'role', type: 'text', defaultValue: 'Admin account', admin: { description: 'Shown under your name in the sidebar.' } },
     { name: 'avatar', type: 'upload', relationTo: 'media' },
   ],
+}
+
+/* ---------- Pace HQ (/hq) ----------
+   The HQ app stores everything as JSON documents at "collection/id" paths
+   (team/jordan, clients/nightshift, ...). It reads and writes them only through
+   the /hq/api routes, which check HQ roles on the server, so the REST API for
+   this collection is closed to everyone. See hq/CURSOR.md. */
+const nobody = () => false
+
+export const HqDocs: CollectionConfig = {
+  slug: 'hq-docs',
+  labels: { singular: 'HQ document', plural: 'HQ documents' },
+  admin: { hidden: true, useAsTitle: 'path' },
+  access: { read: nobody, create: nobody, update: nobody, delete: nobody },
+  fields: [
+    { name: 'path', type: 'text', required: true, unique: true, index: true },
+    { name: 'col', type: 'text', required: true, index: true },
+    { name: 'data', type: 'json', required: true },
+  ],
+}
+
+/* Files uploaded inside Pace HQ: profile photos and client assets. Private:
+   only signed-in accounts can open them, unlike site Media. */
+export const HqFiles: CollectionConfig = {
+  slug: 'hq-files',
+  labels: { singular: 'HQ file', plural: 'HQ files' },
+  admin: { group: 'Pace HQ', description: 'Photos and client assets uploaded in Pace HQ. Only signed-in accounts can open them.' },
+  access: {
+    read: ({ req }) => isHqUser(req.user as never),
+    create: ({ req }) => isHqUser(req.user as never),
+    update: adminOnly,
+    delete: ({ req }) => isHqUser(req.user as never),
+  },
+  upload: { staticDir: 'media/hq' },
+  fields: [],
 }

@@ -1,0 +1,24 @@
+import { readFile } from 'fs/promises'
+import path from 'path'
+
+/* The HQ app's own files live in /hq at the repo root (not /public), so they
+   are only served to signed-in accounts. next.config.mjs traces the folder
+   into the deployed function. */
+const TYPES: Record<string, string> = {
+  'app.js': 'text/javascript; charset=utf-8',
+  'platform.js': 'text/javascript; charset=utf-8',
+  'styles.css': 'text/css; charset=utf-8',
+  'index.html': 'text/html; charset=utf-8',
+  'login.html': 'text/html; charset=utf-8',
+  'data/live-export.json': 'application/json',
+  'data/example-workspace.json': 'application/json',
+}
+
+export async function hqFile(name: string) {
+  const type = TYPES[name]
+  if (!type) return null
+  const body = await readFile(path.join(process.cwd(), 'hq', name), 'utf8')
+  return { body, type }
+}
+
+export const PRIVATE = { 'Cache-Control': 'private, no-cache', 'X-Robots-Tag': 'noindex' }

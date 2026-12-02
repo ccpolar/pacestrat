@@ -7,7 +7,7 @@ import { s3Storage } from '@payloadcms/storage-s3'
 import { buildConfig } from 'payload'
 import sharp from 'sharp'
 
-import { Media, Projects, Users } from './collections'
+import { HqDocs, HqFiles, Media, Projects, Users } from './collections'
 import { Cta, Faq, Footer, Hero, Pricing, Process, Proof, Services, Story, Why, Work } from './globals/sections'
 import { Brand, Layout, Loading, Theme } from './globals/settings'
 
@@ -43,7 +43,7 @@ export default buildConfig({
       },
     },
   },
-  collections: [Projects, Media, Users],
+  collections: [Projects, Media, Users, HqDocs, HqFiles],
   globals: [Hero, Pricing, Proof, Work, Services, Story, Process, Why, Faq, Cta, Footer, Brand, Theme, Layout, Loading],
   db: isPostgres
     ? postgresAdapter({ pool: { connectionString: databaseURI }, push: true })
@@ -51,7 +51,7 @@ export default buildConfig({
   plugins: [
     s3Storage({
       enabled: s3Enabled,
-      collections: { media: true },
+      collections: { media: true, 'hq-files': { prefix: 'hq' } },
       bucket: s3Bucket || 'unused',
       // disableLocalStorage defaults to true; set it false so the plugin
       // being disabled (no S3_BUCKET) still leaves local-disk uploads working.

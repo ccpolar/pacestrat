@@ -8,6 +8,10 @@ const nextConfig = {
   // (Vercel, Netlify's Next.js Runtime, etc.) — same fix as the portfolio.
   outputFileTracingIncludes: {
     '/*': ['node_modules/sharp/**/*', 'node_modules/@img/**/*'],
+    // Pace HQ's files live in /hq (not /public) so only signed-in accounts get
+    // them; the routes read them from disk, so they ship with those functions.
+    '/hq': ['./hq/**/*'],
+    '/hq/**/*': ['./hq/**/*'],
   },
 }
 
@@ -19,6 +23,11 @@ nextConfig.headers = async () => [
   {
     source: '/api/media/file/:path*',
     headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, s-maxage=31536000, immutable' }],
+  },
+  {
+    // Pace HQ uploads are private: never let a shared cache keep a copy.
+    source: '/api/hq-files/file/:path*',
+    headers: [{ key: 'Cache-Control', value: 'private, no-store' }],
   },
   {
     source: '/fonts/:f*',

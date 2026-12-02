@@ -70,6 +70,8 @@ export interface Config {
     projects: Project;
     media: Media;
     users: User;
+    'hq-docs': HqDoc;
+    'hq-files': HqFile;
     'payload-kv': PayloadKv;
     'payload-locked-documents': PayloadLockedDocument;
     'payload-preferences': PayloadPreference;
@@ -80,6 +82,8 @@ export interface Config {
     projects: ProjectsSelect<false> | ProjectsSelect<true>;
     media: MediaSelect<false> | MediaSelect<true>;
     users: UsersSelect<false> | UsersSelect<true>;
+    'hq-docs': HqDocsSelect<false> | HqDocsSelect<true>;
+    'hq-files': HqFilesSelect<false> | HqFilesSelect<true>;
     'payload-kv': PayloadKvSelect<false> | PayloadKvSelect<true>;
     'payload-locked-documents': PayloadLockedDocumentsSelect<false> | PayloadLockedDocumentsSelect<true>;
     'payload-preferences': PayloadPreferencesSelect<false> | PayloadPreferencesSelect<true>;
@@ -248,12 +252,15 @@ export interface Media {
   };
 }
 /**
+ * Logins for /admin and Pace HQ (/hq). Team accounts get Pace HQ only.
+ *
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "users".
  */
 export interface User {
   id: number;
   name: string;
+  accountType: 'admin' | 'team';
   /**
    * Shown under your name in the sidebar.
    */
@@ -277,6 +284,46 @@ export interface User {
     | null;
   password?: string | null;
   collection: 'users';
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "hq-docs".
+ */
+export interface HqDoc {
+  id: number;
+  path: string;
+  col: string;
+  data:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * Photos and client assets uploaded in Pace HQ. Only signed-in accounts can open them.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "hq-files".
+ */
+export interface HqFile {
+  id: number;
+  updatedAt: string;
+  createdAt: string;
+  url?: string | null;
+  thumbnailURL?: string | null;
+  filename?: string | null;
+  mimeType?: string | null;
+  filesize?: number | null;
+  width?: number | null;
+  height?: number | null;
+  focalX?: number | null;
+  focalY?: number | null;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
@@ -313,6 +360,14 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'users';
         value: number | User;
+      } | null)
+    | ({
+        relationTo: 'hq-docs';
+        value: number | HqDoc;
+      } | null)
+    | ({
+        relationTo: 'hq-files';
+        value: number | HqFile;
       } | null);
   globalSlug?: string | null;
   user: {
@@ -446,6 +501,7 @@ export interface MediaSelect<T extends boolean = true> {
  */
 export interface UsersSelect<T extends boolean = true> {
   name?: T;
+  accountType?: T;
   role?: T;
   avatar?: T;
   updatedAt?: T;
@@ -464,6 +520,34 @@ export interface UsersSelect<T extends boolean = true> {
         createdAt?: T;
         expiresAt?: T;
       };
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "hq-docs_select".
+ */
+export interface HqDocsSelect<T extends boolean = true> {
+  path?: T;
+  col?: T;
+  data?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "hq-files_select".
+ */
+export interface HqFilesSelect<T extends boolean = true> {
+  updatedAt?: T;
+  createdAt?: T;
+  url?: T;
+  thumbnailURL?: T;
+  filename?: T;
+  mimeType?: T;
+  filesize?: T;
+  width?: T;
+  height?: T;
+  focalX?: T;
+  focalY?: T;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema

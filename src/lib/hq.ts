@@ -1,0 +1,147 @@
+/* Pace HQ server side: who is asking, what they can read, and whether a
+   write is allowed. Used by the routes under src/app/(hq)/hq. The browser app
+   (hq/app.js) hides what a role can't do; this is where it's enforced. */
+import config from '@payload-config'
+import { getPayload, type Payload } from 'payload'
+
+import { isAdminUser, isHqUser } from './access'
+
+export const HQ_COLS = ['team', 'roles', 'claims', 'people', 'clients', 'tasks', 'reports', 'integrations', 'metrics'] as const
+export type HqCol = (typeof HQ_COLS)[number]
+type Json = Record<string, unknown>
+export type HqUser = { id: number | string; email: string; name?: string | null; accountType?: string | null; collection?: string }
+
+const PATH_RE = new RegExp(`^(${HQ_COLS.join('|')})/([\\w.@+-]{1,100})$`)
+export const parsePath = (path: unknown) => {
+  const m = typeof path === 'string' ? PATH_RE.exec(path) : null
+  return m ? { col: m[1] as HqCol, id: m[2] } : null
+}
+
+export async function hqSession(headers: Headers) {
+  const payload = await getPayload({ config })
+  const { user } = await payload.auth({ headers })
+  return { payload, user: isHqUser(user as never) ? (user as unknown as HqUser) : null }
+}
+
+export const isOwner = (u: HqUser) => isAdminUser(u as never)
+
+/** Every HQ document, keyed by path. The workspace is small (tens of KB). */
+export async function loadDocs(payload: Payload) {
+  const res = await payload.find({ collection: 'hq-docs', pagination: false, depth: 0, overrideAccess: true })
+  const docs = new Map<string, { id: number | string; data: Json; updatedAt: string }>()
+  for (const d of res.docs as unknown as { id: number | string; path: string; data: Json; updatedAt: string }[]) {
+    docs.set(d.path, { id: d.id, data: d.data, updatedAt: d.updatedAt })
+  }
+  return docs
+}
+type Docs = Awaited<ReturnType<typeof loadDocs>>
+
+const sameEmail = (a: unknown, b: unknown) =>
+  typeof a === 'string' && typeof b === 'string' && a.trim().toLowerCase() === b.trim().toLowerCase()
+
+/** The team seat this account holds: linked by account id, or by invite email. */
+export function seatOf(user: HqUser, docs: Docs) {
+  const uid = String(user.id)
+  let byEmail: string | null = null
+  for (const [path, d] of docs) {
+    if (!path.startsWith('team/')) continue
+    if (d.data.uid != null && String(d.data.uid) === uid) return path.slice(5)
+    if (!byEmail && d.data.uid == null && sameEmail(d.data.email, user.email)) byEmail = path.slice(5)
+  }
+  return byEmail
+}
+
+function permsOf(user: HqUser, docs: Docs): Record<string, boolean> | 'all' | null {
+  if (isOwner(user)) return 'all'
+  const seat = seatOf(user, docs)
+  if (!seat) return null
+  const hasRoles = [...docs.keys()].some(p => p.startsWith('roles/'))
+  if (!hasRoles) return 'all' // same as the app: no roles yet means every teammate can do everything
+  const roleId = docs.get('team/' + seat)?.data.roleId
+  const perms = roleId ? docs.get('roles/' + roleId)?.data.perms : null
+  return perms && typeof perms === 'object' ? (perms as Record<string, boolean>) : {}
+}
+
+/** What this account may read. Accounts not yet on the team only see enough to pick their seat. */
+export function readable(user: HqUser, docs: Docs) {
+  const out: Record<string, Json> = {}
+  const linked = isOwner(user) || seatOf(user, docs) !== null
+  const uid = String(user.id)
+  for (const [path, d] of docs) {
+    if (!linked && !(path.startsWith('team/') || path.startsWith('roles/') || path === 'claims/' + uid)) continue
+    out[path] = d.data
+  }
+  return out
+}
+
+const without = (o: Json | null | undefined, keys: string[]) => {
+  const c = { ...(o || {}) }
+  keys.forEach(k => delete c[k])
+  return JSON.stringify(c)
+}
+const ids = (v: unknown) => (Array.isArray(v) ? v.map(String) : [])
+
+/** Can this account set (after != null) or delete (after == null) this document? */
+export function canWrite(user: HqUser, docs: Docs, path: string, after: Json | null): boolean {
+  const p = parsePath(path)
+  if (!p) return false
+  if (isOwner(user)) return true
+  const uid = String(user.id)
+  const before = docs.get(path)?.data ?? null
+
+  // Your own seat request and profile, and only yours.
+  if (p.col === 'claims') return p.id === uid
+  if (p.col === 'people') return p.id === uid && seatOf(user, docs) !== null
+  if (p.col === 'team' || p.col === 'roles') return false
+
+  const perms = permsOf(user, docs)
+  if (!perms) return false
+  const can = (k: string) => perms === 'all' || perms[k] === true
+
+  switch (p.col) {
+    case 'clients':
+      if (after === null) return can('removeClients')
+      if (can('clients')) return true
+      // Assets only: may change the client's assets list and nothing else.
+      return can('assets') && !!before && without(before, ['assets']) === without(after, ['assets'])
+    case 'tasks': {
+      if (can('tasks')) return true
+      if (!can('ownTasks') || !before || after === null) return false
+      const seat = seatOf(user, docs)!
+      return ids(before.who).includes(seat) && JSON.stringify(ids(before.who)) === JSON.stringify(ids(after.who))
+    }
+    case 'reports':
+      return can('reports')
+    case 'integrations':
+    case 'metrics':
+      return can('integrations')
+  }
+  return false
+}
+
+export async function writeDoc(payload: Payload, docs: Docs, path: string, data: Json | null) {
+  const existing = docs.get(path)
+  if (data === null) {
+    if (existing) await payload.delete({ collection: 'hq-docs', id: existing.id, overrideAccess: true })
+    return
+  }
+  const col = path.split('/')[0]
+  if (existing) await payload.update({ collection: 'hq-docs', id: existing.id, data: { data }, overrideAccess: true })
+  else await payload.create({ collection: 'hq-docs', data: { path, col, data }, overrideAccess: true })
+}
+
+/** A cheap fingerprint of what the reader can see, so polls can answer "nothing changed". */
+export function revOf(docs: Docs, visible: Record<string, Json>) {
+  let latest = ''
+  for (const path of Object.keys(visible)) {
+    const t = docs.get(path)!.updatedAt
+    if (t > latest) latest = t
+  }
+  return `${Object.keys(visible).length}.${latest}`
+}
+
+export const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
+  })

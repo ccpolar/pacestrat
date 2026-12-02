@@ -80,7 +80,7 @@ const existing = await payload.find({ collection: 'users', where: { email: { equ
 if (!existing.docs.length) {
   const password = process.env.SEED_ADMIN_PASSWORD
   if (!password) throw new Error('Set SEED_ADMIN_PASSWORD in .env before seeding.')
-  await payload.create({ collection: 'users', data: { email, password, name: 'Cam', role: 'Admin account' } })
+  await payload.create({ collection: 'users', data: { email, password, name: 'Cam', role: 'Admin account', accountType: 'admin' } })
   log(`Created admin user ${email} (password is SEED_ADMIN_PASSWORD in .env)`)
 } else {
   log(`Admin user ${email} already exists; left unchanged`)
