@@ -20,7 +20,10 @@ const PAGE_HEADERS = {
   // Nobody can frame this page to trick a click on Allow.
   'X-Frame-Options': 'DENY',
   'Content-Security-Policy': "frame-ancestors 'none'",
-  'Referrer-Policy': 'no-referrer',
+  // Not no-referrer: with that, browsers send "Origin: null" on the Allow
+  // post and it can't be told apart from another site. same-origin still
+  // keeps the address from leaking to Claude on the way back.
+  'Referrer-Policy': 'same-origin',
 }
 
 async function page(title: string, body: string, status = 200) {
@@ -91,7 +94,13 @@ export async function POST(req: Request) {
   const origin = originOf(req)
   // A form on another site can't approve on someone's behalf.
   const from = req.headers.get('origin')
-  if (from && from !== origin) return problem('Not allowed', 'That approval came from another site.', 403)
+  if (from && from !== 'null' && from !== origin) {
+    console.warn('[hq oauth] approval refused: origin', from, 'expected', origin)
+    return problem('Not allowed', 'That approval came from another site.', 403)
+  }
+  // Sec-Fetch-Site is set by the browser itself and can't be faked by a page.
+  const site = req.headers.get('sec-fetch-site')
+  if (site && site !== 'same-origin' && site !== 'none') return problem('Not allowed', 'That approval came from another site.', 403)
 
   const form = await req.formData().catch(() => null)
   const c = readConsent(form?.get('consent'))
