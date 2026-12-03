@@ -257,6 +257,7 @@ function draw() {
   $('#askBtn').hidden = !sample || !can('ai');
   maybeWelcome();
   $$('.nav a[data-r=reports]').forEach(a => { a.hidden = !can('perf'); });
+  drawPages(here);
   const mid = meId(), r = mid && roleOf(mid);
   $('#who').dataset.a = meId() ? 'profile' : ''; $('#who').classList.toggle('link', !!meId());
   $('#who').textContent = !ME.known ? '' : ME.owner ? 'You own this page' + (mid ? ' · ' + (tname(mid)) : '') : mid ? `${tname(mid)} · ${r ? r.name : 'No role'}` : 'Not linked to a teammate';
@@ -264,7 +265,7 @@ function draw() {
 function route() {
   const h = location.hash.slice(1) || 'overview';
   if (h.startsWith('client-')) { UI.route = 'client'; UI.client = h.slice(7); UI.tab = UI.nextTab || 'performance'; UI.nextTab = null; } else UI.route = VIEWS[h] ? h : 'overview';
-  $('.panel').scrollTop = 0; window.scrollTo(0, 0); closeModal(); menu(false); render(true);
+  $('.panel').scrollTop = 0; window.scrollTo(0, 0); closeModal(); menu(false); pages(false); render(true);
 }
 const go = h => { if (location.hash === h) route(); else location.hash = h; };
 
@@ -272,10 +273,27 @@ const go = h => { if (location.hash === h) route(); else location.hash = h; };
 const PHONE = matchMedia('(max-width: 640px)'), TOUCH = matchMedia('(hover: none), (pointer: coarse)');
 PHONE.addEventListener('change', () => render(true));
 function menu(open) {
+  if (open) pages(false);
   document.body.classList.toggle('menu-open', open);
   const b = $('.tabbar [data-a=menu]'); if (b) b.setAttribute('aria-expanded', open);
 }
 ACT.menu = () => menu(!document.body.classList.contains('menu-open'));
+/* The chip in the top bar: where you are, and every section one tap away */
+function pages(open) {
+  document.body.classList.toggle('pages-open', open);
+  const b = $('.tb-chip'); if (b) b.setAttribute('aria-expanded', open);
+}
+ACT.pages = () => { const open = !document.body.classList.contains('pages-open'); if (open) menu(false); pages(open); };
+function drawPages(here) {
+  const m = $('#pages-menu'); if (!m) return;
+  const items = $$('.nav a').filter(a => !a.hidden);
+  const label = a => [...a.childNodes].filter(x => x.nodeType === 3).map(x => x.textContent).join('').trim();
+  const cur = items.find(a => a.dataset.r === here);
+  $('#tb-here').textContent = cur ? label(cur) : 'Overview';
+  m.innerHTML = items.map(a => { const n = a.querySelector('i'), c = a.querySelector('em'), on = a.dataset.r === here;
+    return `<a href="${a.getAttribute('href')}" class="${on ? 'on' : ''}"${on ? ' aria-current="page"' : ''}><i>${esc(n ? n.textContent : '')}</i><span>${esc(label(a))}</span>${c && c.textContent ? `<em>${esc(c.textContent)}</em>` : ''}</a>`; }).join('');
+}
+document.addEventListener('click', e => { if (document.body.classList.contains('pages-open') && !(e.target.closest && e.target.closest('.pages'))) pages(false); });
 // Each cell carries its column name, so a narrow screen can show "Label  value" rows instead of a cut-off table.
 function labelTables(root) {
   $$('.tw table:not(.matrix)', root).forEach(tb => {
@@ -315,7 +333,7 @@ document.addEventListener('change', e => { const el = e.target.closest('[data-c]
 document.addEventListener('submit', e => { e.preventDefault(); const f = e.target, fn = FORMS[f.dataset.f]; if (fn) { if (f.dataset.f !== 'report' ? !allowed(f.dataset.f) : !can('reports')) return toast(NOPE); fn(Object.fromEntries(new FormData(f)), f); } });
 document.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); ACT.palette(); }
-  else if (e.key === 'Escape') { if (document.body.classList.contains('menu-open')) menu(false); else if ($('#modal').innerHTML) closeModal(); else if ($('#drawer').innerHTML) ACT.closeAsk(); }
+  else if (e.key === 'Escape') { if (document.body.classList.contains('pages-open')) { pages(false); $('.tb-chip').focus(); } else if (document.body.classList.contains('menu-open')) menu(false); else if ($('#modal').innerHTML) closeModal(); else if ($('#drawer').innerHTML) ACT.closeAsk(); }
 });
 document.addEventListener('toggle', e => { const d = e.target; if (d.dataset && d.dataset.int) UI.openInt[d.dataset.int] = d.open; }, true);
 const picked = (form, name) => $$(`input[name="${name}"]:checked`, form).map(i => i.value);
@@ -943,12 +961,8 @@ const normId = v => String(v ?? '').toLowerCase().replace(/^act_/, '').replace(/
 const ago = t => { const m = Math.round((Date.now() - new Date(t)) / 6e4); return !isFinite(m) ? '' : m < 2 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago'; };
 function werr(e) {
   const c = e && e.code;
-  return c === 'server_not_connected' ? 'Windsor.ai isn\'t connected to your Claude account. Add it in claude.ai under Settings, Connectors, then try again.'
-    : c === 'needs_reauth' ? 'Windsor.ai needs reconnecting. Reconnect it in claude.ai under Settings, Connectors.'
-    : c === 'selection_required' ? 'You have more than one Windsor.ai connector. Pick one when Claude asks, then try again.'
-    : c === 'not_in_manifest' ? 'Windsor.ai is turned off for this page. Allow it when the page asks, then try again.'
-    : c === 'approval_required' ? 'Approve the Windsor.ai request when it appears, then try again.'
-    : c === 'blocked_by_policy' ? 'Your organization blocks this Windsor.ai tool.'
+  return c === 'not_configured' || c === 'server_not_connected' ? 'Windsor.ai isn’t connected to Pace HQ. Its API key needs adding to the site’s settings on Netlify.'
+    : c === 'blocked_by_policy' ? 'Your role can’t run integrations. Ask whoever runs Pace HQ.'
     : c === 'server_unavailable' || c === 'rate_limited' ? 'Windsor.ai didn\'t answer. Try again in a minute.'
     : c === 'tool_error' ? 'Windsor.ai said: ' + String(e.message || 'the request failed').slice(0, 260)
     : 'Couldn\'t reach Windsor.ai' + (c ? ' (' + c + ')' : '') + '.';
@@ -1038,7 +1052,7 @@ function windsorCard() {
     <div class="int"><div class="top"><span class="mono" style="background:var(--accent)">W</span><span style="flex:1"><b>Windsor.ai</b><small>Live Meta, Google Ads and Pinterest numbers</small></span><span class="st ${st[1]}">${st[0]}</span></div></div>
     <ol class="wsteps">
       <li><b>Connect the ad accounts in Windsor.</b> Sign in at <a href="https://onboard.windsor.ai/" target="_blank" rel="noopener">windsor.ai ↗</a> and add Meta Ads, Google Ads and Pinterest Ads. Tick every client account Pace manages.</li>
-      <li><b>Connect Windsor.ai to Pace HQ.</b> Its API key goes on the server, so this step is done in the site's settings, not here.</li>
+      <li><b>Connect Windsor.ai to Pace HQ.</b> ${live ? 'Done: the API key is set on the server.' : 'Copy the API key from windsor.ai and add it to the site’s environment on Netlify as <code>WINDSOR_API_KEY</code>, then redeploy.'}</li>
       <li><b>Load accounts</b> and match each one to a client below.</li>
       <li><b>Sync.</b> Pulls the last ${WDAYS} days, by day, and replaces the sample numbers for every matched client.</li>
     </ol>

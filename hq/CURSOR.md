@@ -43,7 +43,7 @@ A login is linked to a team seat when the seat's email matches the login's email
 | `db` | `/hq/api/db`. GET returns every document the account may read, plus a `rev`. PUT writes one, DELETE removes one. POST (owner only) loads many at once. Other people's changes arrive by polling every 5 seconds while the tab is visible. |
 | `user` | `window.PACE_ME`, `/hq/api/users` (names, search), `/hq/api/invite` (owner: create login or new temporary password), Payload's `PATCH /api/users/:id` (own password) and `/api/users/logout`. |
 | `assets` | Uploads go to the private `hq-files` collection (R2 in production, `media/hq` locally). The app stores the id and opens `/hq/api/file/<id>`. |
-| `mcp` | `null` for now. Windsor.ai panels say it isn't connected. |
+| `mcp` | Windsor.ai, relayed through `/hq/api/windsor`. `null` until `WINDSOR_API_KEY` is set on the server. |
 | `sample` | `null` for now. Ask Claude and "Draft with Claude" stay hidden. |
 
 Keep this interface. New backend code goes in `platform.js` or server routes, never in `app.js`.
@@ -109,12 +109,19 @@ Owner console helpers: `paceDev.loadExample()` replaces the workspace with the e
 
 If the local dev schema push makes an existing login a Team account, set it back to Admin in `/admin`, Users, or in SQLite: `update users set account_type='admin'`.
 
+## Windsor.ai
+
+`src/app/(hq)/hq/api/windsor/route.ts` holds the key (`WINDSOR_API_KEY`, server only) and answers the three calls the Integrations page makes through `mcp.callTool('Windsor.ai', …)`: `get_connectors` (Meta, Google Ads and Pinterest accounts, from `account_id,account_name` over the last year), `get_fields` (`/{connector}/fields`), `get_data` (`/{connector}` with `select_accounts`, `date_from`, `date_to`). Running it needs the `integrations` permission. A Windsor call slower than 18s answers `{ status: 'pending' }` and the page asks again. Synced numbers land in `metrics/{clientId}` and everyone sees them.
+
+## Top bar chip
+
+At 860px and under, the chip in the top bar names the current section and opens `#pages-menu`, built in `drawPages()` from the visible sidebar links, so a hidden section (Reports without `perf`) is hidden there too.
+
 ## Next steps
 
-1. **Windsor.ai**: add `/hq/api/windsor` holding the API key in a server env var, and give `platform.js` an `mcp` with `callTool('Windsor.ai', tool, input)` resolving `{ payload }` for `get_connectors`, `get_fields`, `get_data`. Then update the Windsor copy in `app.js` (search "server_not_connected").
-2. **Ask Claude inside HQ**: the in-app drawer still needs `/hq/api/claude` calling the Anthropic API with a server key (billed per use), plus `sample(input, { onText })` in `platform.js`. Teammates can already use HQ from their own Claude through the connector above.
-3. **Email invites and password reset**: add a Payload email adapter, then send the welcome note and use Payload's forgot-password flow instead of temporary passwords.
-4. Optional: push updates over Server-Sent Events instead of polling.
+1. **Ask Claude inside HQ**: the in-app drawer still needs `/hq/api/claude` calling the Anthropic API with a server key (billed per use), plus `sample(input, { onText })` in `platform.js`. Teammates can already use HQ from their own Claude through the connector above.
+2. **Email invites and password reset**: add a Payload email adapter, then send the welcome note and use Payload's forgot-password flow instead of temporary passwords.
+3. Optional: push updates over Server-Sent Events instead of polling.
 
 ## Copy rules
 

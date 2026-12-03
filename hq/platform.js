@@ -7,7 +7,7 @@
  *   db      documents at "collection/id" paths, with live updates (onSnapshot)
  *   user    who is signed in, account names, logins for teammates
  *   assets  file uploads for client assets and profile photos
- *   mcp     Windsor.ai (not connected yet: null, so the app hides it)
+ *   mcp     Windsor.ai through /hq/api/windsor (null until WINDSOR_API_KEY is set on the server)
  *   sample  Claude (not connected yet: null, so the app hides it)
  *
  * Everything goes to the site's own server (Next.js + Payload):
@@ -146,7 +146,15 @@
   window.paceAssetUrl = id => '/hq/api/file/' + encodeURIComponent(id);
 
   /* ── the interface app.js expects ── */
-  const services = { db, user, assets, mcp: null, sample: null };
+  /* ── mcp: Windsor.ai ad numbers. The key lives on the server; this only relays the three calls. ── */
+  const mcp = api('/hq/api/windsor').then(s => s && s.configured ? Object.freeze({
+    callTool: async (server, tool, input) => {
+      if (server !== 'Windsor.ai') throw { code: 'server_not_connected', message: server + ' is not connected' };
+      return api('/hq/api/windsor', { method: 'POST', body: JSON.stringify({ tool, input }) });
+    },
+  }) : null).catch(() => null);
+
+  const services = { db, user, assets, mcp, sample: null };
   window.claude = { use: async name => (name in services ? services[name] : null) };
 
   /* Sign out, from the sidebar */
