@@ -3,7 +3,7 @@
 /* ── Basics ─────────────────────────────────────────────────────────── */
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const COLS = ['team', 'roles', 'claims', 'people', 'clients', 'tasks', 'reports', 'integrations', 'metrics'];
+const COLS = ['team', 'roles', 'claims', 'people', 'clients', 'tasks', 'reports', 'integrations', 'metrics', 'kill'];
 const S = Object.fromEntries(COLS.map(c => [c, {}]));
 const UI = { route: 'overview', client: null, tab: 'performance', loaded: false, sync: 'connecting', hideNotice: false,
   cal: { mode: 'month', cursor: null, who: '', client: '', type: '' }, board: { who: '', client: '' }, openInt: {}, ai: { msgs: [], busy: false } };
@@ -274,7 +274,7 @@ function draw() {
   const open = taskList().filter(t => t.status !== 'done').length, nc = Object.keys(S.clients).length;
   const nreq = isOwner() ? Object.values(S.claims).filter(c => S.team[c.member] && !S.team[c.member].uid).length : 0; $('#n-settings').textContent = nreq || '';
   $('#n-more').hidden = !nreq; $('#n-more').textContent = nreq || '';
-  $('#n-clients').textContent = nc || ''; $('#n-board').textContent = open || '';
+  $('#n-clients').textContent = nc || ''; $('#n-board').textContent = open || ''; $('#n-kill').textContent = killOpen().length || '';
   $('#seat').textContent = !UI.loaded ? 'Setting the table' : nc ? `${nc} client${nc === 1 ? '' : 's'} at the table` : 'The table is open';
   const sy = $('#sync'), lab = { ok: ['Saved to shared workspace', 'ok'], connecting: ['Connecting', ''], slow: ['Reconnecting', 'bad'], bad: ['Connection trouble', 'bad'], readonly: ['View only', ''], none: ['Not saving in this view', 'bad'] }[UI.sync];
   sy.textContent = lab[0]; sy.className = 'sync ' + lab[1];
@@ -349,9 +349,9 @@ ACT.clearExamples = () => isOwner() && confirmBox('Clear the example workspace?'
 const NEED = { newtask: 'tasks', newclient: 'clients', editclient: 'clients', delClient: 'removeClients', newasset: 'assets', newcontact: 'clients', newlink: 'clients',
   delItem: el => el.dataset.k === 'assets' ? 'assets' : 'clients', newreport: 'reports', editreport: 'reports', delReport: 'reports', report: 'perf', aiSummary: 'ai', ask: 'ai',
   newmember: 'owner', editmember: 'owner', delMember: 'owner', newrole: 'owner', editrole: 'owner', delRole: 'owner', approveClaim: 'owner', declineClaim: 'owner', clearExamples: 'owner',
-  brief: 'clients', cnote: 'clients', acct: 'clients', onb: 'clients', intStep: 'integrations', wLoad: 'integrations', wSync: 'integrations', wMap: 'integrations', wField: 'integrations', intNote: 'integrations', intStatus: 'integrations', repOn: 'reports', rolePerm: 'owner', setRole: 'owner', inviteInfo: 'owner', makeLogin: 'owner',
+  brief: 'clients', cnote: 'clients', acct: 'clients', onb: 'clients', intStep: 'integrations', wLoad: 'integrations', wSync: 'integrations', wMap: 'integrations', wField: 'integrations', intNote: 'integrations', intStatus: 'integrations', repOn: 'reports', kill: 'seat', killDone: 'seat', killDel: 'seat', killClear: 'seat', rolePerm: 'owner', setRole: 'owner', inviteInfo: 'owner', makeLogin: 'owner',
   client: 'clients', asset: 'assets', contact: 'clients', link: 'clients', member: 'owner', role: 'owner' };
-const allowed = (key, el) => { let n = NEED[key]; if (typeof n === 'function') n = n(el); return !n || (n === 'owner' ? isOwner() : can(n)); };
+const allowed = (key, el) => { let n = NEED[key]; if (typeof n === 'function') n = n(el); return !n || (n === 'owner' ? isOwner() : n === 'seat' ? isOwner() || !!meId() : can(n)); };
 document.addEventListener('click', e => { const el = e.target.closest('[data-a]'); if (!el) return; const fn = ACT[el.dataset.a]; if (fn) { if (el.tagName === 'A' && el.getAttribute('href') === '#') e.preventDefault(); if (!allowed(el.dataset.a, el)) return el.dataset.a === 'newtask' && e.target.closest('.day') ? null : toast(NOPE); fn(el, e); } });
 document.addEventListener('change', e => { const el = e.target.closest('[data-c]'); if (el && CHG[el.dataset.c]) { if (!allowed(el.dataset.c, el)) { toast(NOPE); return render(true); } CHG[el.dataset.c](el, e); } });
 document.addEventListener('submit', e => { e.preventDefault(); const f = e.target, fn = FORMS[f.dataset.f]; if (fn) { if (f.dataset.f !== 'report' ? !allowed(f.dataset.f) : !can('reports')) return toast(NOPE); fn(Object.fromEntries(new FormData(f)), f); } });
@@ -496,11 +496,40 @@ VIEWS.board = () => {
   const cols = Object.entries(STATUS).map(([k, label]) => { const items = list.filter(x => (STATUS[x.status] ? x.status : 'todo') === k && (k !== 'done' || x.date >= cut)); if (k === 'done') items.reverse(); counts[k] = items.length;
     return `<div class="col${k === lane ? ' on' : ''}" data-dropst="${k}"><h3>${label}<span>${items.length}</span></h3>${items.map(x => `<button class="tc ${isLate(x) ? 'late' : ''}" draggable="${canTask(x)}" data-a="task" data-id="${x.id}"><span class="ty ${x.type === 'launch' ? 'launch' : ''}">${esc(cName(x.client))} · ${TYPES[x.type] || 'Task'}</span><b>${esc(x.title)}</b><span class="meta"><span class="due">${when(x)}</span>${avs(x.who)}</span></button>`).join('') || `<div class="empty" style="border:0;padding:18px 6px">Nothing here.</div>`}</div>`; }).join('');
   const openN = list.filter(x => x.status !== 'done').length;
-  return sec('Board', '04') + `<div class="head"><h1>${openN} open. <span class="dim">${TOUCH.matches && (can('tasks') || can('ownTasks')) ? 'Tap a card to move it along.' : can('tasks') ? 'Drag a card to move it along.' : can('ownTasks') ? 'Drag your own cards to move them along.' : 'Everything in flight.'}</span></h1><div class="row"><select class="pill" id="b-who" data-c="boardF" data-k="who" aria-label="Filter by person">${opts(teamMap(), b.who, 'Everyone')}</select><select class="pill" id="b-client" data-c="boardF" data-k="client" aria-label="Filter by client">${opts(clientMap(), b.client, 'All clients')}</select><button class="btn plus" data-a="newtask">New assignment</button></div></div>
+  return sec('Board', '05') + `<div class="head"><h1>${openN} open. <span class="dim">${TOUCH.matches && (can('tasks') || can('ownTasks')) ? 'Tap a card to move it along.' : can('tasks') ? 'Drag a card to move it along.' : can('ownTasks') ? 'Drag your own cards to move them along.' : 'Everything in flight.'}</span></h1><div class="row"><select class="pill" id="b-who" data-c="boardF" data-k="who" aria-label="Filter by person">${opts(teamMap(), b.who, 'Everyone')}</select><select class="pill" id="b-client" data-c="boardF" data-k="client" aria-label="Filter by client">${opts(clientMap(), b.client, 'All clients')}</select><button class="btn plus" data-a="newtask">New assignment</button></div></div>
   <div class="lanes" role="tablist" aria-label="Show column">${Object.entries(STATUS).map(([k, l]) => `<button role="tab" aria-selected="${k === lane}" class="${k === lane ? 'on' : ''}" data-a="boardLane" data-l="${k}">${l}<em>${counts[k]}</em></button>`).join('')}</div><div class="board">${cols}</div>`;
 };
 CHG.boardF = el => { UI.board[el.dataset.k] = el.value; render(true); };
 ACT.boardLane = el => { UI.board.lane = el.dataset.l; render(true); };
+
+/* ── Kill List: quick to-dos anyone on the team adds and checks off ─── */
+const killAgo = ts => { const t = Date.parse(ts); if (!t) return ''; const d = Math.round((pd(TODAY()) - pd(iso(new Date(t)))) / 864e5); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d < 7 ? d + ' days ago' : 'on ' + fD(iso(new Date(t))); };
+const killOpen = () => withId('kill').filter(k => !k.done);
+VIEWS.kill = () => {
+  const mid = meId(), f = UI.killWho || '', inF = k => !f || k.who === f;
+  const open = killOpen().filter(inF).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+  const done = withId('kill').filter(k => k.done && inF(k)).sort((a, b) => String(b.doneAt || '').localeCompare(String(a.doneAt || '')));
+  const by = (id, pre) => tname(id) ? `${pre} ${esc(tname(id).split(' ')[0])} ` : pre + ' ';
+  const row = k => `<div class="kl-row${k.done ? ' done' : ''}"><label class="kl-chk"><input type="checkbox" data-c="killDone" data-id="${k.id}" ${k.done ? 'checked' : ''} aria-label="${k.done ? 'Not done yet' : 'Done'}: ${esc(k.text)}"><i aria-hidden="true"></i></label>
+    <div class="kl-t"><span>${esc(k.text)}</span><small>${k.done ? by(k.doneBy, 'Killed by') + killAgo(k.doneAt) : by(k.by, 'Added by') + killAgo(k.at)}${k.who && S.team[k.who] ? ` · for ${esc(tname(k.who).split(' ')[0])}` : ''}</small></div>
+    ${k.who ? av(k.who) : ''}<button class="icon kl-x" data-a="killDel" data-id="${k.id}" aria-label="Delete: ${esc(k.text)}">×</button></div>`;
+  const shown = UI.killAll ? done : done.slice(0, 15);
+  return sec('Kill List', '04') + `<div class="head"><h1>${open.length ? `${open.length} to kill.` : 'Nothing left.'} <span class="dim">${open.length ? 'Add it, do it, check it off.' : 'Add the next thing to knock out.'}</span></h1><div class="row"><select class="pill" id="k-who" data-c="killF" aria-label="Show whose">${opts(teamMap(), f, 'Everyone')}</select></div></div>
+  <form class="kl-add" data-f="kill" autocomplete="off"><input class="in" id="kl-text" name="text" maxlength="200" placeholder="What needs killing?" aria-label="New to-do" required><select class="in" id="kl-who" name="who" aria-label="Whose is it">${opts(teamMap(), f || mid || '', 'Anyone')}</select><button class="btn plus">Add</button></form>
+  <div class="kl-list">${open.map(row).join('') || `<div class="empty"><b>${f ? 'Nothing open for ' + esc(tname(f).split(' ')[0] || 'them') : 'All clear'}</b>Type a to-do above and press Enter.</div>`}</div>
+  ${done.length ? sec('Killed', '', `<span>${done.length}</span>`, 'sub') + `<div class="kl-list">${shown.map(row).join('')}</div><div class="row" style="justify-content:space-between;margin-top:12px">${done.length > shown.length ? `<button class="pill" data-a="killAll">Show all ${done.length}</button>` : '<span></span>'}<button class="pill bare" data-a="killClear">Clear killed</button></div>` : ''}`;
+};
+CHG.killF = el => { UI.killWho = el.value; render(true); };
+FORMS.kill = (v, f) => {
+  const text = String(v.text || '').trim().slice(0, 200); if (!text) return;
+  const mid = meId(); persist('kill', uid(), { text, who: S.team[v.who] ? v.who : '', by: mid || '', at: new Date().toISOString(), done: false });
+  setTimeout(() => { const i = $('#kl-text'); if (i) { i.value = ''; i.focus(); } }, 30);
+};
+CHG.killDone = el => { const mid = meId(); edit('kill', el.dataset.id, d => { d.done = el.checked; if (el.checked) { d.doneAt = new Date().toISOString(); d.doneBy = mid || ''; } else { delete d.doneAt; delete d.doneBy; } }); };
+ACT.killDel = el => persist('kill', el.dataset.id, null);
+ACT.killAll = () => { UI.killAll = true; render(true); };
+ACT.killClear = () => { const f = UI.killWho || '', ids = withId('kill').filter(k => k.done && (!f || k.who === f)).map(k => k.id);
+  confirmBox('Clear ' + ids.length + ' killed item' + (ids.length === 1 ? '' : 's') + '?', 'They\'re removed for everyone. Open to-dos stay.', 'Clear', async () => { for (const id of ids) { await persist('kill', id, null, true); } render(true); toast('Cleared.'); }); };
 
 /* ── Clients ────────────────────────────────────────────────────────── */
 VIEWS.clients = () => {
@@ -654,10 +683,10 @@ CHG.onb = el => edit('clients', el.dataset.id, d => { d.onboarding = arr(d.onboa
 /* ── Reports ────────────────────────────────────────────────────────── */
 const RSEC = { kpis: 'Headline numbers', channels: 'Channel breakdown', pacing: 'Budget pace', summary: 'Written summary' };
 VIEWS.reports = () => {
-  if (!can('perf')) return sec('Reports', '05') + `<div class="empty"><b>Reports aren't part of your role</b>They carry client performance numbers. Ask the page owner if you need them.</div>`;
+  if (!can('perf')) return sec('Reports', '06') + `<div class="empty"><b>Reports aren't part of your role</b>They carry client performance numbers. Ask the page owner if you need them.</div>`;
   const list = withId('reports').sort((a, b) => String(a.next).localeCompare(String(b.next)));
   const rows = list.map(r => `<tr><td><b>${esc(cName(r.client))}</b><br><small style="color:var(--muted)">${esc(r.name || '')}</small></td><td>${r.cadence === 'monthly' ? 'Monthly' : 'Weekly'}</td><td><b>${rel(r.next) || 'Not set'}</b><br><small style="color:var(--muted)">${fD(r.next, { weekday: 'short', month: 'short', day: 'numeric' })}</small></td><td>${arr(r.to).length ? esc(arr(r.to).join(', ')) : '<small style="color:var(--muted)">No recipients</small>'}</td><td><label class="check" style="border:0;padding:0"><input type="checkbox" id="on-${r.id}" data-c="repOn" data-id="${r.id}" ${r.on ? 'checked' : ''} aria-label="Schedule on"><span style="text-decoration:none;color:inherit">${r.on ? 'Scheduled' : 'Paused'}</span></label></td><td class="r"><span class="row" style="justify-content:flex-end"><button class="pill sm" data-a="report" data-id="${r.id}">Preview</button><button class="pill sm bare" data-a="editreport" data-id="${r.id}">Edit</button></span></td></tr>`).join('');
-  return sec('Reports', '05') + `<div class="head"><div><h1>Receipts, on a schedule. <span class="dim">Preview any report before it goes out.</span></h1><p class="sublead">Schedules and recipients are saved here. Email delivery switches on once a sending service is connected in Integrations, so nothing is sent to clients yet.</p></div><button class="btn plus" data-a="newreport">New report</button></div>` +
+  return sec('Reports', '06') + `<div class="head"><div><h1>Receipts, on a schedule. <span class="dim">Preview any report before it goes out.</span></h1><p class="sublead">Schedules and recipients are saved here. Email delivery switches on once a sending service is connected in Integrations, so nothing is sent to clients yet.</p></div><button class="btn plus" data-a="newreport">New report</button></div>` +
     (list.length ? `<div class="card tw"><table><thead><tr><th>Client</th><th>Cadence</th><th>Next send</th><th>Recipients</th><th>Schedule</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty"><b>No reports scheduled</b>Set up a weekly or monthly report for each client.</div>`);
 };
 CHG.repOn = el => edit('reports', el.dataset.id, d => { d.on = el.checked; delete d.example; });
@@ -724,7 +753,7 @@ VIEWS.integrations = () => {
       <details data-int="${it.id}" ${UI.openInt[it.id] ? 'open' : ''}><summary>${w ? 'Direct connection checklist' : 'Setup checklist'}, ${done} of ${it.steps.length}</summary>${it.steps.map((x, i) => `<label class="check"><input type="checkbox" id="is-${it.id}-${i}" data-c="intStep" data-id="${it.id}" data-i="${i}" ${(st.steps || {})[i] ? 'checked' : ''}><span>${esc(x)}</span></label>`).join('')}<label class="field" style="margin-top:10px"><span>Notes</span><input class="in" id="in-${it.id}" data-c="intNote" data-id="${it.id}" maxlength="300" value="${esc(st.note || '')}" placeholder="Who owns this, what's blocking"></label></details>
       <div class="foot"><span style="font-size:12.5px;color:var(--muted)">${it.ch ? (on.length ? `${mapped} of ${on.length} client${on.length === 1 ? '' : 's'} ${w ? 'matched in Windsor' : 'mapped'}` : 'No clients on this channel') : 'Workspace level'}</span><span class="row">${w ? '' : `<select class="pill sm" id="st-${it.id}" data-c="intStatus" data-id="${it.id}" aria-label="${it.name} status">${opts(Object.fromEntries(Object.entries(ISTAT).map(([k, v]) => [k, v[0]])), sk)}</select>`}${it.doc ? `<a class="pill sm bare" href="${it.doc}" target="_blank" rel="noopener">Docs ↗</a>` : ''}</span></div></div>`; };
   const manual = INTS.filter(it => !VIA_W[it.id] && !DIRECT[it.id]), ok = manual.filter(it => (S.integrations[it.id] || {}).status === 'approved').length;
-  return sec('Integrations', '06') + `<div class="head"><div><h1>Ads through Windsor, email direct. <span class="dim">Everything else by hand.</span></h1><p class="sublead">Meta, Google Ads and Pinterest numbers sync through Windsor.ai. Klaviyo connects with each client's own API key. The rest connect one at a time with their own checklists.</p></div></div>
+  return sec('Integrations', '07') + `<div class="head"><div><h1>Ads through Windsor, email direct. <span class="dim">Everything else by hand.</span></h1><p class="sublead">Meta, Google Ads and Pinterest numbers sync through Windsor.ai. Klaviyo connects with each client's own API key. The rest connect one at a time with their own checklists.</p></div></div>
   ${windsorCard()}
   ${klaviyoCard()}
   <div class="grid g3" style="margin-top:12px">${INTS.filter(it => VIA_W[it.id]).map(card).join('')}</div>
@@ -757,7 +786,7 @@ VIEWS.team = () => {
       <div class="list">${mineT.filter(x => x.date >= t).slice(0, 3).map(x => taskRow({ ...x, who: [] })).join('') || '<small style="color:var(--muted)">Nothing coming up.</small>'}</div>
       <button class="pill sm bare" style="align-self:flex-start" data-a="seeWeek" data-id="${m.id}">See their week →</button></div>`; }).join('');
   const reqs = O && claims.length ? `<a class="notice" style="margin:0 0 12px;text-decoration:none" href="#settings" data-a="setTab" data-t="seats"><b>${claims.length} seat request${claims.length === 1 ? '' : 's'} waiting.</b><span>Someone picked a seat and needs you to confirm it.</span><span class="pill sm" style="background:transparent;color:var(--light);border-color:var(--line-dark)">Review in Settings</span></a>` : '';
-  return sec('Team', '07') + `<div class="head"><div><h1>Small table. <span class="dim">Who's on what, and who has room.</span></h1></div><div class="row"><a class="pill" href="#settings" data-a="setTab" data-t="roles">Roles and permissions</a>${O ? '<button class="btn plus" data-a="newmember">Add teammate</button>' : ''}</div></div>${reqs}${cards ? `<div class="grid g3">${cards}</div>` : `<div class="empty"><b>No teammates yet</b>Add the people who get assigned work.</div>`}`;
+  return sec('Team', '08') + `<div class="head"><div><h1>Small table. <span class="dim">Who's on what, and who has room.</span></h1></div><div class="row"><a class="pill" href="#settings" data-a="setTab" data-t="roles">Roles and permissions</a>${O ? '<button class="btn plus" data-a="newmember">Add teammate</button>' : ''}</div></div>${reqs}${cards ? `<div class="grid g3">${cards}</div>` : `<div class="empty"><b>No teammates yet</b>Add the people who get assigned work.</div>`}`;
 };
 ACT.seeWeek = el => { UI.cal.mode = 'week'; UI.cal.who = el.dataset.id; UI.cal.cursor = null; go('#calendar'); };
 CHG.rolePerm = el => edit('roles', el.dataset.id, d => { d.perms = { ...(d.perms || {}), [el.dataset.p]: el.checked }; if (el.dataset.p === 'tasks' && el.checked) d.perms.ownTasks = true; });
@@ -923,7 +952,7 @@ VIEWS.settings = () => {
       : claims.length ? `<div class="card"><div class="list">${claims.map(c => { const p = cp[c.id] || {}; return `<div class="li"><span class="t"><b>${esc(p.name || 'A login')}${p.email ? ` <span style="color:var(--muted);font-weight:400">${esc(p.email)}</span>` : ''}</b><small>Says they're ${esc(tname(c.member))}, who has the ${esc(roleName(c.member))} role</small></span><button class="pill sm" data-a="declineClaim" data-id="${esc(c.id)}">Decline</button><button class="btn solid" data-a="approveClaim" data-id="${esc(c.id)}">Confirm</button></div>`; }).join('')}</div></div>`
       : `<div class="empty"><b>No requests waiting</b>When someone who isn't linked yet opens Pace HQ, they pick their name and the request shows up here.</div>`;
   }
-  return sec('Settings', '08') + `<div class="head"><div><h1>Settings. <span class="dim">Who can see and change what.</span></h1></div></div>
+  return sec('Settings', '09') + `<div class="head"><div><h1>Settings. <span class="dim">Who can see and change what.</span></h1></div></div>
   <div class="tabs" role="tablist">${Object.entries(tabs).map(([k, [l, n]]) => `<button role="tab" aria-selected="${k === tab}" class="${k === tab ? 'on' : ''}" data-a="setTab" data-t="${k}">${l}${n ? `<em>${n}</em>` : ''}</button>`).join('')}</div>${body}`;
 };
 /* Settings → Claude: add Pace HQ to your own Claude app as a connector (MCP at /hq/mcp, signs in through HQ). */
@@ -988,7 +1017,7 @@ async function askSend(q) {
 let PAL = [];
 function palItems(q) {
   q = q.trim().toLowerCase(); const out = [];
-  [['Overview', '#overview'], ['Calendar', '#calendar'], ['Clients', '#clients'], ['Board', '#board'], ...(can('perf') ? [['Reports', '#reports']] : []), ['Integrations', '#integrations'], ['Team', '#team'], ['Settings', '#settings']].forEach(([l, h]) => out.push({ l, s: 'Go to', h }));
+  [['Overview', '#overview'], ['Calendar', '#calendar'], ['Clients', '#clients'], ['Kill List', '#kill'], ['Board', '#board'], ...(can('perf') ? [['Reports', '#reports']] : []), ['Integrations', '#integrations'], ['Team', '#team'], ['Settings', '#settings']].forEach(([l, h]) => out.push({ l, s: 'Go to', h }));
   clientList().forEach(c => { out.push({ l: c.name, s: 'Client', h: '#client-' + c.id }); arr(c.links).forEach(k => out.push({ l: k.label, s: c.name + ' link ↗', u: safeUrl(k.url) })); arr(c.assets).forEach(k => out.push({ l: k.name, s: c.name + ' asset', h: '#client-' + c.id, tab: 'assets' })); arr(c.contacts).forEach(k => out.push({ l: k.name, s: c.name + ' contact', h: '#client-' + c.id, tab: 'info' })); });
   taskList().forEach(t => out.push({ l: t.title, s: cName(t.client) + ' · ' + fD(t.date), t: t.id }));
   teamList().forEach(m => out.push({ l: m.name, s: m.role || 'Team', h: '#team' }));

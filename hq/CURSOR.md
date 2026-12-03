@@ -129,6 +129,10 @@ Windsor’s plan allows three connectors (Meta, Pinterest, Google), so Klaviyo u
 
 At 860px and under, the chip in the top bar names the current section and opens `#pages-menu`, built in `drawPages()` from the visible sidebar links, so a hidden section (Reports without `perf`) is hidden there too.
 
+## Kill List
+
+The page above Board (`#kill`): a shared team to-do list. Docs are `kill/{id}` = `{ text, who (team id or empty), by, at, done, doneAt, doneBy }`. Anyone with a team seat can add, check off, delete and clear, whatever their role (`canWrite` case `kill`; the app gates it with the `seat` need). Accounts without a seat are refused.
+
 ## Email invites
 
 `src/lib/hq-mail.ts` sends through Resend's REST API when `RESEND_API_KEY` and `HQ_MAIL_FROM` are set (server env, the sender on a domain verified in Resend). Invite tokens are 32 random bytes; only their SHA-256 is stored, in hq-docs at `invite/<hash>` with `col: 'secret'`, so the workspace never loads them. A newer link for the same email replaces the old one, using it deletes it, and expired ones are deleted when tried. `/hq/welcome` (`hq/welcome.html`) reads the token, `POST /hq/api/invite/accept` sets the password (Team logins only, never admin ones), then the page signs in through `/api/users/login`.
