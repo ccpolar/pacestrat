@@ -111,7 +111,7 @@ If the local dev schema push makes an existing login a Team account, set it back
 
 ## Windsor.ai
 
-`src/app/(hq)/hq/api/windsor/route.ts` holds the key (`WINDSOR_API_KEY`, server only) and answers the three calls the Integrations page makes through `mcp.callTool('Windsor.ai', …)`: `get_connectors` (Meta, Google Ads and Pinterest accounts, from `account_id,account_name` over the last year), `get_fields` (`/{connector}/fields`), `get_data` (`/{connector}` with `select_accounts`, `date_from`, `date_to`). Running it needs the `integrations` permission. A Windsor call slower than 18s answers `{ status: 'pending' }` and the page asks again. Synced numbers land in `metrics/{clientId}` and everyone sees them.
+`src/app/(hq)/hq/api/windsor/route.ts` holds the key (`WINDSOR_API_KEY`, server only) and answers the three calls the Integrations page makes through `mcp.callTool('Windsor.ai', …)`: `get_connectors` (Meta, Google Ads, Pinterest and Klaviyo accounts, from `account_id,account_name` over the last year), `get_fields` (`/{connector}/fields`), `get_data` (`/{connector}` with `select_accounts`, `date_from`, `date_to`). Running it needs the `integrations` permission. A Windsor call slower than 18s answers `{ status: 'pending' }` and the page asks again. Klaviyo has no spend: its revenue and orders are what flows and campaigns are credited with (`flow_conversion_value,campaign_report_conversion_value`), so it never counts toward ROAS (see `OWNED`). A field setting may list several Windsor fields with commas; each is pulled separately and summed. Synced numbers land in `metrics/{clientId}` and everyone sees them.
 
 ## Top bar chip
 
