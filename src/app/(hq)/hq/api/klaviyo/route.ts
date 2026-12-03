@@ -90,8 +90,15 @@ async function klaviyo(key: string, path: string, init: { method?: string; body?
 type Metric = { id: string; attributes?: { name?: string; integration?: { name?: string; key?: string } } }
 /** The store's "Placed Order" metric. Shopify's first if there are several. */
 async function placedOrder(key: string) {
-  const b = await klaviyo(key, '/metrics?filter=' + encodeURIComponent('equals(name,"Placed Order")'))
-  const list = (Array.isArray(b.data) ? b.data : []) as Metric[]
+  // Klaviyo can't filter metrics by name (only by integration), so read the list and pick it out.
+  const list: Metric[] = []
+  let path: string | null = '/metrics'
+  for (let page = 0; path && page < 10; page++) {
+    const b = await klaviyo(key, path)
+    for (const x of (Array.isArray(b.data) ? b.data : []) as Metric[]) if ((x.attributes?.name || '').trim().toLowerCase() === 'placed order') list.push(x)
+    const next = (b.links as { next?: string } | undefined)?.next
+    path = next && next.startsWith(BASE) ? next.slice(BASE.length) : null
+  }
   const m = list.find(x => /shopify/i.test(x.attributes?.integration?.key || x.attributes?.integration?.name || '')) || list[0]
   if (!m) throw new KlaviyoError('no_metric', 'This Klaviyo account has no “Placed Order” metric yet, so there is no revenue to read. Is the store connected to Klaviyo?', 400)
   return m.id
