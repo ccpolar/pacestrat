@@ -1125,7 +1125,7 @@ function kLoad() {
     .catch(() => { KUI.state = 'failed'; }).finally(() => { if (location.hash === '#integrations') render(true); });
 }
 ACT.kSave = async el => {
-  const id = el.dataset.id, inp = $('#kk-' + id), key = inp ? inp.value.replace(/[^!-~]/g, '') : '';
+  const id = el.dataset.id, inp = $('#kk-' + id), raw = inp ? inp.value.replace(/[^!-~]/g, '') : '', key = (raw.match(/pk_[!-~]+/) || [raw])[0].replace(/['"`]+$/, '');
   if (!key || KUI.busy) return; KUI.busy = 'save:' + id; delete KUI.rowErr[id]; render(true);
   try {
     const r = await kapi({ action: 'save', client: id, key });
@@ -1185,7 +1185,7 @@ function klaviyoCard() {
   const rows = list.map(c => { const k = KUI.keys[c.id], e = KUI.rowErr[c.id], busy = KUI.busy.endsWith(':' + c.id);
     return `<tr><td><b>${esc(c.name)}</b>${e ? `<small class="kerr" role="alert">${esc(e)}</small>` : ''}</td><td>${k
       ? `<span class="row" style="gap:10px"><span class="st good">Connected</span><code class="kmask">pk_••••${esc(k.last4)}</code><small style="color:var(--muted)">added ${esc(fD(String(k.addedAt).slice(0, 10)))}</small><button class="pill sm bare" data-a="kRemove" data-id="${c.id}" ${KUI.busy ? 'disabled' : ''}>${busy ? 'Removing' : 'Remove'}</button></span>`
-      : `<span class="row kadd"><input class="in" type="password" id="kk-${c.id}" autocomplete="off" spellcheck="false" placeholder="pk_…" aria-label="${esc(c.name)} Klaviyo private API key"><button class="pill sm" data-a="kSave" data-id="${c.id}" ${KUI.busy ? 'disabled' : ''}>${busy ? 'Checking' : 'Connect'}</button></span>`}</td></tr>`; }).join('');
+      : `<span class="row kadd"><input class="in" type="text" id="kk-${c.id}" name="klaviyo-key-${c.id}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" placeholder="pk_…" aria-label="${esc(c.name)} Klaviyo private API key"><button class="pill sm" data-a="kSave" data-id="${c.id}" ${KUI.busy ? 'disabled' : ''}>${busy ? 'Checking' : 'Connect'}</button></span>`}</td></tr>`; }).join('');
   return `<div class="card wcard" style="margin-top:12px">
     <div class="int"><div class="top"><span class="mono">K</span><span style="flex:1"><b>Klaviyo</b><small>Direct, with each client's own API key</small></span><span class="st ${st[1]}">${st[0]}</span></div></div>
     <ol class="wsteps k3">

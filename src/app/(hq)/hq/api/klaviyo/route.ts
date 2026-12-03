@@ -161,7 +161,7 @@ export async function POST(req: Request) {
   try {
     if (b.action === 'save') {
       // Pasted keys can carry spaces, line breaks, invisible characters or quotes: keep only what a key can hold. Klaviyo decides if it works.
-      const key = typeof b.key === 'string' ? b.key.replace(/[^!-~]/g, '').replace(/^['"`]+|['"`]+$/g, '') : ''
+      const key = typeof b.key === 'string' ? b.key.replace(/[^!-~]/g, '').replace(/^.*?(?=pk_)/, '').replace(/^['"`]+|['"`]+$/g, '') : '' // also drops anything in front of the key, like an autofilled password
       if (!/^pk_[!-~]{8,200}$/i.test(key)) return json({ code: 'bad_key', message: /^pk_/i.test(key) ? 'That key looks too short. Copy the whole key from Klaviyo.' : `That isn’t a Klaviyo private API key. Private keys start with pk_${/^[A-Za-z0-9]{6}$/.test(key) ? ' (this looks like the public site ID)' : ''}.` }, 400)
       const metricId = await placedOrder(key) // proves the key works before it's kept
       const data: Saved = { ...seal(key), last4: key.slice(-4), metricId, addedAt: new Date().toISOString(), by: String(g.user!.id) }
