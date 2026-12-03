@@ -71,6 +71,8 @@ const addD = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); retu
 const TODAY = () => iso(new Date());
 const monday = d => addD(d, -((d.getDay() + 6) % 7));
 const fD = (s, o = { month: 'short', day: 'numeric' }) => isDate(s) ? pd(s).toLocaleDateString('en-US', o) : '';
+const ago_ = s => { const n = Math.round((pd(TODAY()) - pd(s)) / 864e5); return n === 1 ? 'yesterday' : n + ' days ago'; };
+const dueLine = (name, d) => d < TODAY() ? [name + ' is overdue', 'Was due ' + ago_(d)] : [name + ' is due ' + rel(d).toLowerCase(), ''];
 const rel = s => { if (!isDate(s)) return ''; const n = Math.round((pd(s) - pd(TODAY())) / 864e5); return n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : n === -1 ? 'Yesterday' : n < 0 ? -n + ' days late' : n < 7 ? pd(s).toLocaleDateString('en-US', { weekday: 'long' }) : fD(s); };
 const money = n => '$' + Math.round(n).toLocaleString('en-US');
 const short$ = n => n >= 1e6 ? ['$' + (n / 1e6).toFixed(2), 'M'] : n >= 1e4 ? ['$' + (n / 1e3).toFixed(1), 'K'] : [money(n), ''];
@@ -137,20 +139,39 @@ function pacing(cid) {
 }
 const range = (m, n) => fD(iso(addD(mEnd(m), -n + 1))) + ' to ' + fD(iso(mEnd(m)));
 
+/* What needs attention for one client. The Overview shows the first four kinds for every client;
+   the client page's own tab (full) adds its assignments, reports, onboarding, data and channels. */
+function clientAlerts(c, full) {
+  const out = [], t = TODAY(), id = c.id, here = full ? { a: 'tab', t: 'performance' } : { href: '#client-' + id };
+  const p = pacing(id), k = kp(id, 7);
+  if (p && p.off) out.push({ lvl: 'warn', tag: 'Pacing', title: `${full ? 'Spend is' : c.name + ' is'} ${Math.abs((p.ratio - 1) * 100).toFixed(0)}% ${p.ratio > 1 ? 'over' : 'under'} budget pace`, sub: `${s$(p.mtd)} spent of ${s$(p.budget)}, projected ${s$(p.proj)}`, ...here });
+  if (k && k.prev.roas && pct(k.cur.roas, k.prev.roas) < -.12) out.push({ lvl: 'warn', tag: 'ROAS', title: `${full ? 'ROAS' : c.name + ' ROAS'} down ${Math.abs(pct(k.cur.roas, k.prev.roas) * 100).toFixed(0)}% week over week`, sub: `${k.cur.roas.toFixed(2)} this week vs ${k.prev.roas.toFixed(2)} last week`, ...here });
+  const k30 = kp(id, 30);
+  if (k30 && c.goalRoas && k30.cur.roas < c.goalRoas) out.push({ lvl: 'info', tag: 'Goal', title: `${full ? 'Below' : c.name + ' is below'} its ROAS goal`, sub: `${k30.cur.roas.toFixed(2)} over 30 days, goal ${(+c.goalRoas).toFixed(1)}`, ...here });
+  const miss = arr(c.channels).filter(ch => !(c.accounts || {})[ch]);
+  if (miss.length) out.push({ lvl: 'info', tag: 'Setup', title: `${full ? '' : c.name + ' has '}${miss.length} account ID${miss.length > 1 ? 's' : ''} to map`, sub: miss.map(x => CHN[x] || x).join(', '), ...(full ? { href: '#integrations' } : here) });
+  if (!full) return out;
+  const tasks = taskList().filter(x => x.client === id && x.status !== 'done'), soon = iso(addD(pd(t), 2));
+  tasks.filter(isLate).forEach(x => out.push({ lvl: 'crit', tag: 'Overdue', title: x.title, sub: `Due ${rel(x.date).toLowerCase()}${arr(x.who).length ? ' · ' + arr(x.who).map(w => (S.team[w] || {}).name).filter(Boolean).join(', ') : ''}`, a: 'task', id: x.id }));
+  tasks.filter(x => !isLate(x) && isDate(x.date) && x.date <= soon).forEach(x => out.push({ lvl: 'info', tag: 'Due soon', title: x.title, sub: `Due ${rel(x.date).toLowerCase()}`, a: 'task', id: x.id }));
+  withId('reports').filter(r => r.client === id && r.on && isDate(r.next) && r.next <= soon).forEach(r => { const [title, was] = dueLine(r.name || 'Report', r.next); out.push({ lvl: r.next < t ? 'warn' : 'info', tag: 'Report', title, sub: [was, arr(r.to).length + ' recipient' + (arr(r.to).length === 1 ? '' : 's')].filter(Boolean).join(' · '), href: '#reports' }); });
+  const ob = arr(c.onboarding), left = ob.filter(o => !(o && o.done));
+  if (c.status === 'onboarding' && ob.length && left.length) out.push({ lvl: 'info', tag: 'Onboarding', title: `${left.length} onboarding step${left.length === 1 ? '' : 's'} left`, sub: 'Next: ' + (typeof left[0] === 'string' ? left[0] : left[0].t || left[0].label || ''), a: 'tab', t: 'work' });
+  const m = M(id);
+  if (m && (m.example || !m.syncedAt)) out.push({ lvl: 'info', tag: 'Data', title: 'Showing sample numbers', sub: 'Match this client in Integrations and sync to see real ones', href: '#integrations' });
+  else if (m && (Date.now() - new Date(m.syncedAt)) / 864e5 > 3) out.push({ lvl: 'warn', tag: 'Data', title: `Numbers last synced ${ago(m.syncedAt)}`, sub: 'Sync again in Integrations to bring them up to date', href: '#integrations' });
+  if (m) Object.keys(m.ch).filter(ch => !OWNED.includes(ch)).forEach(ch => { const w = sumRange(m, m.days - 7, m.days - 1, ch);
+    if (w.s > 0 && !w.o) out.push({ lvl: 'warn', tag: 'Channel', title: `${CHN[ch] || ch}: ${s$(w.s)} spent, no orders this week`, sub: 'Worth a look at creative and audiences', a: 'chf', id, ch }); });
+  const wgt = { crit: 0, warn: 1, info: 2 }; return out.sort((a, b) => wgt[a.lvl] - wgt[b.lvl]);
+}
+const ALERT_GATE = () => ({ Pacing: can('money'), ROAS: can('perf'), Goal: can('perf'), Setup: can('clients'), Report: can('perf'), Data: can('perf'), Channel: can('perf') });
+const alertBtn = a => `<button class="alert" ${a.a ? `data-a="${a.a}"${a.id ? ` data-id="${esc(a.id)}"` : ''}${a.t ? ` data-t="${a.t}"` : ''}${a.ch ? ` data-ch="${esc(a.ch)}"` : ''}` : `data-a="go" data-h="${a.href}"`}><i class="${a.lvl}">${esc(a.tag)}</i><span>${esc(a.title)}<small>${esc(a.sub)}</small></span></button>`;
 function alerts() {
   const out = [], t = TODAY();
   const late = taskList().filter(isLate);
   if (late.length) out.push({ lvl: 'crit', tag: 'Overdue', title: `${late.length} assignment${late.length > 1 ? 's' : ''} past due`, sub: late.slice(0, 2).map(x => x.title).join(' · '), href: '#board' });
-  clientList().forEach(c => {
-    const p = pacing(c.id), k = kp(c.id, 7);
-    if (p && p.off) out.push({ lvl: 'warn', tag: 'Pacing', title: `${c.name} is ${Math.abs((p.ratio - 1) * 100).toFixed(0)}% ${p.ratio > 1 ? 'over' : 'under'} budget pace`, sub: `${s$(p.mtd)} spent of ${s$(p.budget)}, projected ${s$(p.proj)}`, href: '#client-' + c.id });
-    if (k && k.prev.roas && pct(k.cur.roas, k.prev.roas) < -.12) out.push({ lvl: 'warn', tag: 'ROAS', title: `${c.name} ROAS down ${Math.abs(pct(k.cur.roas, k.prev.roas) * 100).toFixed(0)}% week over week`, sub: `${k.cur.roas.toFixed(2)} this week vs ${k.prev.roas.toFixed(2)} last week`, href: '#client-' + c.id });
-    const k30 = kp(c.id, 30);
-    if (k30 && c.goalRoas && k30.cur.roas < c.goalRoas) out.push({ lvl: 'info', tag: 'Goal', title: `${c.name} is below its ROAS goal`, sub: `${k30.cur.roas.toFixed(2)} over 30 days, goal ${(+c.goalRoas).toFixed(1)}`, href: '#client-' + c.id });
-    const miss = arr(c.channels).filter(ch => !(c.accounts || {})[ch]);
-    if (miss.length) out.push({ lvl: 'info', tag: 'Setup', title: `${c.name} has ${miss.length} account ID${miss.length > 1 ? 's' : ''} to map`, sub: miss.map(x => CHN[x] || x).join(', '), href: '#client-' + c.id });
-  });
-  withId('reports').filter(r => r.on && isDate(r.next) && r.next <= iso(addD(pd(t), 2))).forEach(r => out.push({ lvl: 'info', tag: 'Report', title: `${cName(r.client)} ${String(r.name || '').toLowerCase()} is due ${rel(r.next).toLowerCase()}`, sub: arr(r.to).length + ' recipient' + (arr(r.to).length === 1 ? '' : 's'), href: '#reports' }));
+  clientList().forEach(c => out.push(...clientAlerts(c)));
+  withId('reports').filter(r => r.on && isDate(r.next) && r.next <= iso(addD(pd(t), 2))).forEach(r => { const [title, was] = dueLine(`${cName(r.client)} ${String(r.name || '').toLowerCase()}`, r.next); out.push({ lvl: r.next < t ? 'warn' : 'info', tag: 'Report', title, sub: [was, arr(r.to).length + ' recipient' + (arr(r.to).length === 1 ? '' : 's')].filter(Boolean).join(' · '), href: '#reports' }); });
   const w = { crit: 0, warn: 1, info: 2 }; return out.sort((a, b) => w[a.lvl] - w[b.lvl]);
 }
 
@@ -535,12 +556,13 @@ VIEWS.client = () => {
   const id = UI.client, c = S.clients[id];
   if (!c) return sec('Clients', '03') + `<div class="empty"><b>That client isn't here</b>It may have been removed. <a href="#clients">Back to all clients</a></div>`;
   const st = CSTAT[c.status] || CSTAT.active, tasks = taskList().filter(x => x.client === id), openT = tasks.filter(x => x.status !== 'done');
-  const tabs = { ...(can('perf') ? { performance: ['Performance', ''] } : {}), assets: ['Assets', arr(c.assets).length], info: ['Info', ''], links: ['Links', arr(c.links).length], work: ['Work', openT.length] };
+  const al = clientAlerts({ ...c, id }, true).filter(a => ALERT_GATE()[a.tag] !== false);
+  const tabs = { ...(can('perf') ? { performance: ['Performance', ''] } : {}), attention: ['Needs attention', al.length || ''], assets: ['Assets', arr(c.assets).length], info: ['Info', ''], links: ['Links', arr(c.links).length], work: ['Work', openT.length] };
   const tab = tabs[UI.tab] ? UI.tab : Object.keys(tabs)[0];
   return sec('Client hub', '03', `<span class="st ${st[1]}">${st[0]}</span>`) + `<a class="crumb" href="#clients">← All clients</a>
   <div class="head"><div><h1>${esc(c.name)} <span class="dim">${esc(c.industry || '')}</span></h1><div class="row" style="margin-top:12px">${chPills(c, id)}<span style="color:var(--muted);font-size:13px">${c.since ? 'Since ' + fD(c.since + '-01', { month: 'short', year: 'numeric' }) : ''}</span>${avs([c.lead, ...arr(c.team).filter(x => x !== c.lead)])}</div></div>
     <div class="row">${can('perf') && M(id) ? `<button class="pill" data-a="repOpen" data-id="${id}">Report PDF</button>` : ''}<button class="pill" data-a="editclient" data-id="${id}">Edit client</button><button class="btn plus" data-a="newtask" data-client="${id}">New assignment</button></div></div>
-  <div class="tabs" role="tablist">${Object.entries(tabs).map(([k, [l, n]]) => `<button role="tab" aria-selected="${k === tab}" class="${k === tab ? 'on' : ''}" data-a="tab" data-t="${k}">${l}${n !== '' ? `<em>${n}</em>` : ''}</button>`).join('')}</div>` + CT[tab](c, id, tasks);
+  <div class="tabs" role="tablist">${Object.entries(tabs).map(([k, [l, n]]) => `<button role="tab" aria-selected="${k === tab}" class="${k === tab ? 'on' : ''}" data-a="tab" data-t="${k}">${l}${n !== '' ? `<em>${n}</em>` : ''}</button>`).join('')}</div>` + (tab === 'attention' ? CT.attention(c, id, al) : CT[tab](c, id, tasks));
 };
 ACT.tab = el => { UI.tab = el.dataset.t; render(true); };
 /* Channel pills: with numbers for two or more channels, each pill filters Performance.
@@ -566,6 +588,8 @@ ACT.chf = el => {
   render(true);
 };
 const CT = {};
+CT.attention = (c, id, al) => `<div class="grid g2 attn"><div class="card dark"><h3>Needs attention <span>${al.length}</span></h3>${al.map(alertBtn).join('') || `<p style="color:var(--grey)">All clear. Nothing needs attention for ${esc(c.name)}.</p>`}</div>
+  <div class="card"><h3>What shows here</h3><p style="color:var(--muted);font-size:13.5px;line-height:1.55">Overdue and upcoming assignments, budget pace, a week-over-week ROAS drop of more than 12%, the ROAS goal, reports due in the next two days, onboarding steps, account IDs still to map, numbers that are out of date or still sample, and any channel that spent this week without an order. The pacing, ROAS, goal and account items also show on the Overview.</p></div></div>`;
 CT.performance = (c, id) => {
   const sel = chSel(id), k = kp(id, 30, sel), p = can('money') && pacing(id);
   if (!k) return `<div class="empty"><b>No performance data yet</b>Map this client's account IDs in Info, then connect the platforms in <a href="#integrations">Integrations</a>.</div>`;
