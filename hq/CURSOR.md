@@ -129,6 +129,10 @@ Windsor’s plan allows three connectors (Meta, Pinterest, Google), so Klaviyo u
 
 At 860px and under, the chip in the top bar names the current section and opens `#pages-menu`, built in `drawPages()` from the visible sidebar links, so a hidden section (Reports without `perf`) is hidden there too.
 
+## Person filter (under the logo)
+
+A pill under the sidebar logo picks a teammate (`UI.scope`, kept in localStorage `pacehq.scope`, per browser). Then `clientList()` returns only clients where they are the account lead or on the account team, and `taskList()` only work on those clients plus anything assigned to them, so every page that reads those (Overview, Calendar, Clients, Board, Reports, alerts, nav counts) narrows with it. A second pill lists their clients. Pickers and lookups use `allClients()`, so a new assignment can still go to any client. A bar on each page says who you are filtered to, with Show everyone.
+
 ## Kill List
 
 The page above Board (`#kill`): a shared team to-do list. Docs are `kill/{id}` = `{ text, who (team id or empty), by, at, done, doneAt, doneBy }`. Anyone with a team seat can add, check off, delete and clear, whatever their role (`canWrite` case `kill`; the app gates it with the `seat` need). Accounts without a seat are refused.

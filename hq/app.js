@@ -84,8 +84,13 @@ const delta = (a, b, inv) => { if (!b) return ''; const p = pct(a, b), up = p >=
 /* ── Lookups ────────────────────────────────────────────────────────── */
 const withId = col => Object.entries(S[col]).map(([id, d]) => ({ ...d, id }));
 const teamList = () => withId('team').map(m => ({ ...m, name: tname(m.id) || m.name })).sort((a, b) => (a.order ?? 99) - (b.order ?? 99) || String(a.name).localeCompare(b.name));
-const clientList = () => withId('clients').sort((a, b) => (a.status === 'paused') - (b.status === 'paused') || String(a.name).localeCompare(b.name));
-const taskList = () => withId('tasks').filter(t => isDate(t.date)).sort((a, b) => a.date.localeCompare(b.date) || String(a.title).localeCompare(b.title));
+const scopeId = () => UI.scope && S.team[UI.scope] ? UI.scope : '';
+const inScope = cid => { const sc = scopeId(); return !sc || assigned(S.clients[cid], sc); };
+/* Every client, whatever the person filter: for pickers and lookups */
+const allClients = () => withId('clients').sort((a, b) => (a.status === 'paused') - (b.status === 'paused') || String(a.name).localeCompare(b.name));
+/* The clients and work on show, narrowed by the person filter under the logo */
+const clientList = () => allClients().filter(c => inScope(c.id));
+const taskList = () => withId('tasks').filter(t => { const sc = scopeId(); return !sc || arr(t.who).includes(sc) || (!!S.clients[t.client] && inScope(t.client)); }).filter(t => isDate(t.date)).sort((a, b) => a.date.localeCompare(b.date) || String(a.title).localeCompare(b.title));
 const initials = n => String(n || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase();
 const cName = id => id && S.clients[id] ? S.clients[id].name : 'Agency';
 const cCode = id => id && S.clients[id] ? initials(S.clients[id].name) : 'HQ';
@@ -106,7 +111,7 @@ function dataTag(ids) {
 }
 const opts = (map, sel, blank) => (blank != null ? `<option value="">${blank}</option>` : '') + Object.entries(map).map(([k, v]) => `<option value="${esc(k)}" ${k === sel ? 'selected' : ''}>${esc(v)}</option>`).join('');
 const teamMap = () => Object.fromEntries(teamList().map(m => [m.id, m.name]));
-const clientMap = () => Object.fromEntries(clientList().map(c => [c.id, c.name]));
+const clientMap = () => Object.fromEntries(allClients().map(c => [c.id, c.name]));
 
 /* ── Metrics (sample until ad accounts are connected) ───────────────── */
 const M = cid => { const m = S.metrics[cid]; return m && m.ch && m.days && isDate(m.start) ? m : null; };
@@ -124,7 +129,7 @@ function sumRange(m, a, b, only) {
 const kp = (cid, n = 30, only) => { const m = M(cid); if (!m) return null; return { cur: sumRange(m, m.days - n, m.days - 1, only), prev: sumRange(m, m.days - 2 * n, m.days - n - 1, only), m }; };
 const dailySeries = (m, key, n = 30, only) => Array.from({ length: n }, (_, j) => { const i = m.days - n + j; let t = 0; for (const [k, v] of Object.entries(m.ch)) if (inCh(only, k)) t += +arr(v[key])[i] || 0; return t; });
 function rollup(n = 30) {
-  const ids = Object.keys(S.clients).filter(M); if (!ids.length) return null;
+  const ids = clientList().map(c => c.id).filter(M); if (!ids.length) return null;
   const z = () => ({ s: 0, r: 0, pr: 0, o: 0 }), cur = z(), prev = z(); let spendD = Array(n).fill(0), revD = Array(n).fill(0), end = null;
   ids.forEach(id => { const k = kp(id, n); for (const f of ['s', 'r', 'pr', 'o']) { cur[f] += k.cur[f]; prev[f] += k.prev[f]; }
     dailySeries(k.m, 's', n).forEach((v, i) => spendD[i] += v); dailySeries(k.m, 'r', n).forEach((v, i) => revD[i] += v); end = mEnd(k.m); });
@@ -171,7 +176,7 @@ function alerts() {
   const late = taskList().filter(isLate);
   if (late.length) out.push({ lvl: 'crit', tag: 'Overdue', title: `${late.length} assignment${late.length > 1 ? 's' : ''} past due`, sub: late.slice(0, 2).map(x => x.title).join(' · '), href: '#board' });
   clientList().forEach(c => out.push(...clientAlerts(c)));
-  withId('reports').filter(r => r.on && isDate(r.next) && r.next <= iso(addD(pd(t), 2))).forEach(r => { const [title, was] = dueLine(`${cName(r.client)} ${String(r.name || '').toLowerCase()}`, r.next); out.push({ lvl: r.next < t ? 'warn' : 'info', tag: 'Report', title, sub: [was, arr(r.to).length + ' recipient' + (arr(r.to).length === 1 ? '' : 's')].filter(Boolean).join(' · '), href: '#reports' }); });
+  withId('reports').filter(r => inScope(r.client) && r.on && isDate(r.next) && r.next <= iso(addD(pd(t), 2))).forEach(r => { const [title, was] = dueLine(`${cName(r.client)} ${String(r.name || '').toLowerCase()}`, r.next); out.push({ lvl: r.next < t ? 'warn' : 'info', tag: 'Report', title, sub: [was, arr(r.to).length + ' recipient' + (arr(r.to).length === 1 ? '' : 's')].filter(Boolean).join(' · '), href: '#reports' }); });
   const w = { crit: 0, warn: 1, info: 2 }; return out.sort((a, b) => w[a.lvl] - w[b.lvl]);
 }
 
@@ -267,11 +272,11 @@ function draw() {
     : ME.known && !isOwner() && !meId() ? claimNotice()
     : ex && !UI.hideNotice && isOwner() ? `<div class="notice"><b>Example workspace.</b><span>Clients, people and performance numbers are placeholders. Edit them into your own, or clear them and start clean.</span><button data-a="clearExamples">Clear examples</button><button data-a="hideNotice">Dismiss</button></div>` : '';
   const body = !UI.loaded ? `<div class="sec"><span class="slash">/////</span><span class="lbl">Pace HQ</span></div><div class="empty"><b>${UI.sync === 'slow' ? 'Still reaching the workspace' : 'Setting the table'}</b>${UI.sync === 'slow' ? 'Saved data can\'t be reached yet. This page keeps trying.' : 'Loading clients, assignments and reports.'}</div>` : (VIEWS[UI.route] || VIEWS.overview)();
-  $('#view').innerHTML = notice + body; gateControls($('#view')); labelTables($('#view'));
+  $('#view').innerHTML = notice + scopeBar() + body; drawScope(); gateControls($('#view')); labelTables($('#view'));
   const here = UI.route === 'client' ? 'clients' : UI.route;
   $$('.nav a, .tabbar a').forEach(a => a.classList.toggle('on', a.dataset.r === here));
   $('.tabbar [data-a=menu]').classList.toggle('on', !['overview', 'calendar', 'clients', 'board'].includes(here));
-  const open = taskList().filter(t => t.status !== 'done').length, nc = Object.keys(S.clients).length;
+  const open = taskList().filter(t => t.status !== 'done').length, nc = clientList().length;
   const nreq = isOwner() ? Object.values(S.claims).filter(c => S.team[c.member] && !S.team[c.member].uid).length : 0; $('#n-settings').textContent = nreq || '';
   $('#n-more').hidden = !nreq; $('#n-more').textContent = nreq || '';
   $('#n-clients').textContent = nc || ''; $('#n-board').textContent = open || ''; $('#n-kill').textContent = killOpen().length || '';
@@ -398,13 +403,13 @@ VIEWS.overview = () => {
       + `<td>${nx ? `<b>${esc(nx.title)}</b><br><small style="color:var(--muted)">${rel(nx.date)}</small>` : '<small style="color:var(--muted)">Nothing scheduled</small>'}</td></tr>`;
   }).join('');
   const heads = '<th>Client</th><th>Lead</th>' + (P ? '<th class="r">Spend</th><th class="r">Revenue</th><th class="r">ROAS</th><th>Goal</th>' : '<th>Status</th>') + ($$m ? '<th>Budget pace, month to date</th>' : '') + '<th>Next up</th>';
-  return sec('Overview', '01', ru ? dataTag(Object.keys(S.metrics)) : '') + `<div class="head"><div><h1>${now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}. <span class="dim">${bits.join(', ')}.</span></h1></div><div class="row">${can('tasks') ? '<button class="btn plus" data-a="newtask">New assignment</button>' : ''}</div></div>
+  return sec('Overview', '01', ru ? dataTag(clientList().map(c => c.id).filter(id => S.metrics[id])) : '') + `<div class="head"><div><h1>${now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}. <span class="dim">${bits.join(', ')}.</span></h1></div><div class="row">${can('tasks') ? '<button class="btn plus" data-a="newtask">New assignment</button>' : ''}</div></div>
   ${kpis}
   <div class="grid g21"><div class="card">${mid && !can('tasks') ? `<h3>On your plate <span>${myOpen.length}</span></h3><div class="list" style="margin-bottom:22px">${myOpen.slice(0, 6).map(x => taskRow(x)).join('') || '<div class="empty">Nothing assigned to you.</div>'}</div>` : ''}<h3>Today <span>${due.length + late.length}</span></h3><div class="list">${[...late, ...due].map(x => taskRow(x)).join('') || '<div class="empty">Nothing due today.</div>'}</div>
     ${week.length ? `<h3 style="margin-top:22px">Rest of this week <span>${week.length}</span></h3><div class="list">${week.slice(0, 7).map(x => taskRow(x)).join('')}</div>${week.length > 7 ? `<a class="pill sm" style="margin-top:10px" href="#calendar">${week.length - 7} more on the calendar</a>` : ''}` : ''}</div>
   <div class="stack"><div class="card dark"><h3>Needs attention <span>${al.length}</span></h3>${al.slice(0, 7).map(a => `<button class="alert" data-a="go" data-h="${a.href}"><i class="${a.lvl}">${a.tag}</i><span>${esc(a.title)}<small>${esc(a.sub)}</small></span></button>`).join('') || '<p style="color:var(--grey)">All clear. Nothing needs attention.</p>'}</div>
     <div class="card"><h3>This week by person <span>open assignments</span></h3><div class="list">${load || '<div class="empty">Add teammates to see who has room.</div>'}</div></div></div></div>
-  ${sec('Clients', '02', ru ? `<span>${range(Object.values(S.metrics).find(m => m.start) || { start: t, days: 1 }, 30)}</span>` : '', 'sub')}
+  ${sec('Clients', '02', ru ? `<span>${range(clientList().map(c => S.metrics[c.id]).find(m => m && m.start) || { start: t, days: 1 }, 30)}</span>` : '', 'sub')}
   <div class="card tw"><table><thead><tr>${heads}</tr></thead><tbody>${rows}</tbody></table></div>`;
 };
 
@@ -501,6 +506,38 @@ VIEWS.board = () => {
 };
 CHG.boardF = el => { UI.board[el.dataset.k] = el.value; render(true); };
 ACT.boardLane = el => { UI.board.lane = el.dataset.l; render(true); };
+
+/* ── Sitewide person filter: under the logo, pick a teammate and every page shows only their clients ── */
+const assigned = (c, mid) => !!c && (c.lead === mid || arr(c.team).includes(mid));
+function drawScope() {
+  const box = $('#scope'); if (!box) return;
+  const sc = scopeId(), team = teamList(), me = meId();
+  if (!UI.loaded || !team.length) { if (box.innerHTML) { box.innerHTML = ''; box.dataset.h = ''; } return; }
+  const nOf = id => allClients().filter(c => assigned(c, id)).length;
+  const people = [...team.filter(m => m.id === me), ...team.filter(m => m.id !== me)];
+  const mine = sc ? allClients().filter(c => assigned(c, sc)) : [];
+  const here = UI.route === 'client' ? UI.client : '';
+  const caret = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 10 5 5 5-5"/></svg>';
+  const html = `<details class="sc-dd" data-dd="who"${UI.scOpen === 'who' ? ' open' : ''}><summary class="sc-pill" aria-label="Show clients for">${sc ? av(sc, 'sm') : '<span class="sc-all" aria-hidden="true"></span>'}<span class="sc-l">${sc ? esc(tname(sc)) : 'Everyone'}</span>${caret}</summary>
+    <div class="sc-menu" role="menu"><button role="menuitemradio" aria-checked="${!sc}" class="${sc ? '' : 'on'}" data-a="scope" data-id=""><span class="sc-all" aria-hidden="true"></span><span class="sc-l">Everyone</span><em>${allClients().length}</em></button>
+    ${people.map(m => `<button role="menuitemradio" aria-checked="${m.id === sc}" class="${m.id === sc ? 'on' : ''}" data-a="scope" data-id="${m.id}">${av(m.id, 'sm')}<span class="sc-l">${esc(m.name)}${m.id === me ? ' <small>(you)</small>' : ''}</span><em>${nOf(m.id) || ''}</em></button>`).join('')}</div></details>
+    ${sc ? `<details class="sc-dd" data-dd="cl"${UI.scOpen === 'cl' ? ' open' : ''}><summary class="sc-pill sub"><span class="sc-l">${mine.length ? `${mine.length} client${mine.length === 1 ? '' : 's'}` : 'No clients yet'}</span>${caret}</summary>
+    <div class="sc-menu">${mine.map(c => `<a href="#client-${c.id}" class="${c.id === here ? 'on' : ''}"><span class="mono sm">${esc(initials(c.name))}</span><span class="sc-l">${esc(c.name)}</span><small>${c.lead === sc ? 'Lead' : 'Team'}</small></a>`).join('') || `<p class="sc-none">${esc(tname(sc).split(' ')[0])} isn't the lead or on the team for any client yet. Set that in a client's Edit client.</p>`}</div></details>` : ''}`;
+  // Only touch the DOM when something changed, so an open menu stays open through live updates.
+  if (box.dataset.h !== html) { box.innerHTML = html; box.dataset.h = html; }
+}
+const scopeBar = () => { const sc = scopeId(); if (!sc || !UI.loaded) return ''; const n = clientList().length;
+  return `<div class="scope-bar">${av(sc, 'sm')}<span>Showing <b>${esc(tname(sc).split(' ')[0])}'s</b> ${n} client${n === 1 ? '' : 's'} and their work only.</span><button class="pill sm" data-a="scope" data-id="">Show everyone</button></div>`; };
+ACT.scope = el => { const id = el.dataset.id || ''; UI.scope = S.team[id] ? id : ''; UI.scOpen = ''; UI.killWho = UI.scope;
+  try { localStorage.setItem('pacehq.scope', UI.scope); } catch (e) {}
+  render(true); };
+document.addEventListener('toggle', e => { const d = e.target; if (!d.matches || !d.matches('#scope details')) return;
+  if (d.open) { UI.scOpen = d.dataset.dd; $$('#scope details').forEach(o => { if (o !== d) o.open = false; }); } else if (UI.scOpen === d.dataset.dd) UI.scOpen = ''; }, true);
+document.addEventListener('click', e => {
+  if (!e.target.closest) return;
+  const a = e.target.closest('#scope .sc-menu a'); if (a) { UI.scOpen = ''; a.closest('details').open = false; return; }
+  if (!e.target.closest('#scope')) $$('#scope details[open]').forEach(d => { d.open = false; });
+});
 
 /* ── Kill List: quick to-dos anyone on the team adds and checks off ─── */
 const killAgo = ts => { const t = Date.parse(ts); if (!t) return ''; const d = Math.round((pd(TODAY()) - pd(iso(new Date(t)))) / 864e5); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d < 7 ? d + ' days ago' : 'on ' + fD(iso(new Date(t))); };
@@ -684,7 +721,7 @@ CHG.onb = el => edit('clients', el.dataset.id, d => { d.onboarding = arr(d.onboa
 const RSEC = { kpis: 'Headline numbers', channels: 'Channel breakdown', pacing: 'Budget pace', summary: 'Written summary' };
 VIEWS.reports = () => {
   if (!can('perf')) return sec('Reports', '06') + `<div class="empty"><b>Reports aren't part of your role</b>They carry client performance numbers. Ask the page owner if you need them.</div>`;
-  const list = withId('reports').sort((a, b) => String(a.next).localeCompare(String(b.next)));
+  const list = withId('reports').filter(r => inScope(r.client)).sort((a, b) => String(a.next).localeCompare(String(b.next)));
   const rows = list.map(r => `<tr><td><b>${esc(cName(r.client))}</b><br><small style="color:var(--muted)">${esc(r.name || '')}</small></td><td>${r.cadence === 'monthly' ? 'Monthly' : 'Weekly'}</td><td><b>${rel(r.next) || 'Not set'}</b><br><small style="color:var(--muted)">${fD(r.next, { weekday: 'short', month: 'short', day: 'numeric' })}</small></td><td>${arr(r.to).length ? esc(arr(r.to).join(', ')) : '<small style="color:var(--muted)">No recipients</small>'}</td><td><label class="check" style="border:0;padding:0"><input type="checkbox" id="on-${r.id}" data-c="repOn" data-id="${r.id}" ${r.on ? 'checked' : ''} aria-label="Schedule on"><span style="text-decoration:none;color:inherit">${r.on ? 'Scheduled' : 'Paused'}</span></label></td><td class="r"><span class="row" style="justify-content:flex-end"><button class="pill sm" data-a="report" data-id="${r.id}">Preview</button><button class="pill sm bare" data-a="editreport" data-id="${r.id}">Edit</button></span></td></tr>`).join('');
   return sec('Reports', '06') + `<div class="head"><div><h1>Receipts, on a schedule. <span class="dim">Preview any report before it goes out.</span></h1><p class="sublead">Schedules and recipients are saved here. Email delivery switches on once a sending service is connected in Integrations, so nothing is sent to clients yet.</p></div><button class="btn plus" data-a="newreport">New report</button></div>` +
     (list.length ? `<div class="card tw"><table><thead><tr><th>Client</th><th>Cadence</th><th>Next send</th><th>Recipients</th><th>Schedule</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty"><b>No reports scheduled</b>Set up a weekly or monthly report for each client.</div>`);
@@ -1031,7 +1068,7 @@ function palGo(o) { closeModal(); if (o.t) return taskForm(o.t); if (o.u) { cons
 ACT.palGo = el => palGo(PAL[+el.dataset.i]);
 
 /* ── Start ──────────────────────────────────────────────────────────── */
-try { UI.hideNotice = localStorage.getItem('pacehq.notice') === '1'; UI.clientView = localStorage.getItem('pacehq.clientView') === 'list' ? 'list' : 'cards'; } catch (e) {}
+try { UI.hideNotice = localStorage.getItem('pacehq.notice') === '1'; UI.clientView = localStorage.getItem('pacehq.clientView') === 'list' ? 'list' : 'cards'; UI.scope = localStorage.getItem('pacehq.scope') || ''; UI.killWho = UI.scope; } catch (e) {}
 window.addEventListener('hashchange', route);
 route(); connect();
 
