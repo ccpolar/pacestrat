@@ -119,7 +119,7 @@
     me: async () => ({ id: ME.id, name: ME.name, email: ME.email, avatarUrl: '', color: '#888', isOwner: ME.isOwner, canEdit: true }),
     profiles: async ids => { const list = [].concat(ids).filter(Boolean); return list.length ? api('/hq/api/users?ids=' + encodeURIComponent(list.join(','))).catch(() => ({})) : {}; },
     search: async q => api('/hq/api/users?q=' + encodeURIComponent(q || '')).catch(() => []),
-    /* Pace HQ on pacestrat.com: logins are made here, not by a share link */
+    /* Pace HQ on pacestrat.com: logins are made here, not by a share link. invite() emails a one-time link where they choose a password ({ sent }), or returns it ({ sent: false, link }) when email is not set up. */
     inviteStatus: async email => api('/hq/api/invite?email=' + encodeURIComponent(email)),
     invite: async (email, name) => api('/hq/api/invite', { method: 'POST', body: JSON.stringify({ email, name }) }),
     /* Pace HQ in the teammate's own Claude app (see /hq/mcp) */

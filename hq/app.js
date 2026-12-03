@@ -838,27 +838,32 @@ ACT.declineClaim = el => persist('claims', el.dataset.id, null);
 /* ── Invites and profiles ───────────────────────────────────────────── */
 function inviteModal(id, done) {
   const m = S.team[id]; if (!m) return; const first = (tname(id) || 'them').split(' ')[0], can = !!(userCap && userCap.invite);
-  modal(`<h2><span>${done ? `${esc(first)} can sign in` : `Set up ${esc(first)}'s login`}</span><button class="icon" data-a="close" aria-label="Close">×</button></h2>
+  const why = done && !done.sent ? (done.mailError ? `The email didn't send (${esc(done.mailError)}), so pass this link on yourself.` : 'Email isn\'t set up for Pace HQ yet, so pass this link on yourself.') : '';
+  modal(`<h2><span>${done ? (done.sent ? `Invite sent to ${esc(first)}` : `${esc(first)}'s link is ready`) : `Set up ${esc(first)}'s login`}</span><button class="icon" data-a="close" aria-label="Close">×</button></h2>
   <ol class="invite">
-    ${done ? `<li><b>Their login is ready</b><span>Email <b>${esc(done.email)}</b><br>Temporary password <b class="num" style="letter-spacing:.04em">${esc(done.password)}</b><br>This is the only time it shows. Copy it now, or make a new one later.</span><button class="pill sm" data-a="copyInvite" data-k="pw" data-id="${id}">Copy password</button></li>`
-      : `<li><b>Make a login for ${esc(m.email)}</b><span id="inv-st">${can ? 'Creates a Pace HQ login with a temporary password. It opens Pace HQ only, not the website admin.' : 'Logins can\'t be made from this view.'}</span>${can ? `<button class="pill sm" data-a="makeLogin" data-id="${id}">Create login</button>` : ''}</li>`}
-    <li><b>Send them the welcome note</b><span>It has the link, their email${done ? ' and the temporary password' : ''}. They sign in at pacestrat.com/hq, add a photo and the name they go by, and set their own password. Their status here changes to Joined.</span></li>
+    ${done ? (done.sent
+      ? `<li><b>Emailed to ${esc(done.email)}</b><span>It has a personal link where they choose their own password, then land straight in Pace HQ. The link works once, for 7 days. Nothing to copy; no password is sent.</span></li>`
+      : `<li><b>Their sign-up link</b><span>${why} It works once, for 7 days, and lets them choose their own password.<br><b class="num" style="word-break:break-all;font-weight:500">${esc(done.link)}</b></span><button class="pill sm" data-a="copyInvite" data-k="link" data-id="${id}">Copy link</button></li>`)
+      : `<li><b>Invite ${esc(m.email)}</b><span id="inv-st">${can ? 'Makes a Pace HQ login (Pace HQ only, not the website admin) and emails them a link to choose their own password.' : 'Logins can\'t be made from this view.'}</span>${can ? `<button class="pill sm" data-a="makeLogin" data-id="${id}">Send invite</button>` : ''}</li>`}
+    <li><b>They set it up</b><span>From the link they choose a password, add a photo and the name they go by. Their status here changes to Joined.</span></li>
   </ol>
-  <div class="row" style="justify-content:flex-end"><button class="pill" data-a="copyInvite" data-k="note" data-id="${id}">Copy welcome note</button><button class="btn solid" data-a="close">Done</button></div>`);
+  <div class="row" style="justify-content:flex-end">${done && !done.sent ? `<button class="pill" data-a="copyInvite" data-k="note" data-id="${id}">Copy welcome note</button>` : ''}<button class="btn solid" data-a="close">Done</button></div>`);
   INV.done = done || null;
   if (!done && can && m.email) userCap.inviteStatus(m.email).then(r => { const st = $('#inv-st'), b = $('[data-a=makeLogin]'); if (!st || !b) return;
+    const noMail = r.mail === false ? ' Email isn\'t set up yet, so you\'ll get the link to pass on.' : '';
     if (r.admin) { st.textContent = 'That email is an admin login, so it already opens Pace HQ. Change its password in the website admin.'; b.hidden = true; }
-    else if (r.exists) { st.textContent = 'This email already has a login. If they lost the password, make a new temporary one.'; b.textContent = 'New temporary password'; } }).catch(() => {});
+    else if (r.exists) { st.textContent = 'This email already has a login. If they lost their password, send them a link to choose a new one.' + noMail; b.textContent = 'Send new password link'; }
+    else if (noMail) { st.textContent = 'Makes a Pace HQ login (Pace HQ only, not the website admin) with a link where they choose their own password.' + noMail; b.textContent = 'Create login'; } }).catch(() => {});
 }
 const INV = { done: null };
 ACT.inviteInfo = el => inviteModal(el.dataset.id);
 ACT.makeLogin = async el => { const id = el.dataset.id, m = S.team[id]; if (!m || !m.email || !userCap || !userCap.invite) return;
   el.disabled = true; el.textContent = 'Working';
-  try { const r = await userCap.invite(m.email, tname(id) || m.name); edit('team', id, d => { d.invitedAt = new Date().toISOString(); }, true); inviteModal(id, r); }
-  catch (e) { el.disabled = false; el.textContent = 'Try again'; toast(e && e.code === 'admin' ? 'That email is an admin login. Change it in the website admin.' : 'The login wasn\'t made. Try again.'); } };
-ACT.copyInvite = async el => { const m = S.team[el.dataset.id]; if (!m) return; const first = (tname(el.dataset.id) || '').split(' ')[0], d = INV.done, url = location.origin + '/hq';
-  const txt = el.dataset.k === 'pw' ? (d ? d.password : '') : `Hi ${first}, you've been added to Pace HQ, our team workspace. Sign in at ${url} with ${m.email}${d ? ` and the temporary password ${d.password}` : ''}. Then add a photo and the name you go by, and set your own password in your profile.`;
-  try { await navigator.clipboard.writeText(txt); toast(el.dataset.k === 'pw' ? 'Password copied.' : 'Welcome note copied.'); } catch (e) { toast('Copy was blocked by the browser.'); } };
+  try { const r = await userCap.invite(m.email, tname(id) || m.name); edit('team', id, d => { d.invitedAt = new Date().toISOString(); }, true); inviteModal(id, r); if (r.sent) toast('Invite emailed to ' + m.email + '.'); }
+  catch (e) { el.disabled = false; el.textContent = 'Try again'; toast(e && e.code === 'admin' ? 'That email is an admin login. Change it in the website admin.' : 'The invite wasn\'t made. Try again.'); } };
+ACT.copyInvite = async el => { const m = S.team[el.dataset.id], d = INV.done; if (!m || !d || !d.link) return; const first = (tname(el.dataset.id) || '').split(' ')[0];
+  const txt = el.dataset.k === 'link' ? d.link : `Hi ${first}, you've been added to Pace HQ, our team workspace. Open this link to choose your password and sign in (it works once, for 7 days): ${d.link}`;
+  try { await navigator.clipboard.writeText(txt); toast(el.dataset.k === 'link' ? 'Link copied.' : 'Welcome note copied.'); } catch (e) { toast('Copy was blocked by the browser.'); } };
 
 let PF = null;
 function profileModal(first) {

@@ -30,7 +30,7 @@ Every login is a Payload user (`users` collection), the same accounts as `/admin
 
 New logins default to Team. Accounts that existed before HQ were set to Admin by the migration.
 
-**Inviting someone:** in HQ, Team, add the teammate with their email, then click **Create login**. HQ shows a temporary password once, plus a welcome note to copy. They sign in at `/hq/login`, add a photo and name, and set their own password in the welcome screen. If someone forgets their password, the owner opens **Set up login** on their card and makes a new temporary one. There is no email sending yet.
+**Inviting someone:** in HQ, Team, add the teammate with their email, then click **Send invite**. That makes a Team login with a random password nobody knows, and emails them a one-time link (`/hq/welcome?t=…`, 7 days) where they choose their own password and land in HQ. If email isn't set up (see Email invites below) or sending fails, HQ shows the link and a welcome note to copy instead. A forgotten password works the same way: open **Set up login** on their card and **Send new password link**. No password is ever sent or shown.
 
 A login is linked to a team seat when the seat's email matches the login's email, or when the owner links it by hand. A Team login with no seat sees only the team and roles, so it can pick a seat for the owner to confirm. It can't see any client data.
 
@@ -41,7 +41,7 @@ A login is linked to a team seat when the seat's email matches the login's email
 | Service | Backed by |
 |---|---|
 | `db` | `/hq/api/db`. GET returns every document the account may read, plus a `rev`. PUT writes one, DELETE removes one. POST (owner only) loads many at once. Other people's changes arrive by polling every 5 seconds while the tab is visible. |
-| `user` | `window.PACE_ME`, `/hq/api/users` (names, search), `/hq/api/invite` (owner: create login or new temporary password), Payload's `PATCH /api/users/:id` (own password) and `/api/users/logout`. |
+| `user` | `window.PACE_ME`, `/hq/api/users` (names, search), `/hq/api/invite` (owner: create login and send a one-time set-password link), Payload's `PATCH /api/users/:id` (own password) and `/api/users/logout`. |
 | `assets` | Uploads go to the private `hq-files` collection (R2 in production, `media/hq` locally). The app stores the id and opens `/hq/api/file/<id>`. |
 | `mcp` | Windsor.ai, relayed through `/hq/api/windsor`. `null` until `WINDSOR_API_KEY` is set on the server. |
 | `sample` | `null` for now. Ask Claude and "Draft with Claude" stay hidden. |
@@ -129,11 +129,14 @@ Windsor’s plan allows three connectors (Meta, Pinterest, Google), so Klaviyo u
 
 At 860px and under, the chip in the top bar names the current section and opens `#pages-menu`, built in `drawPages()` from the visible sidebar links, so a hidden section (Reports without `perf`) is hidden there too.
 
+## Email invites
+
+`src/lib/hq-mail.ts` sends through Resend's REST API when `RESEND_API_KEY` and `HQ_MAIL_FROM` are set (server env, the sender on a domain verified in Resend). Invite tokens are 32 random bytes; only their SHA-256 is stored, in hq-docs at `invite/<hash>` with `col: 'secret'`, so the workspace never loads them. A newer link for the same email replaces the old one, using it deletes it, and expired ones are deleted when tried. `/hq/welcome` (`hq/welcome.html`) reads the token, `POST /hq/api/invite/accept` sets the password (Team logins only, never admin ones), then the page signs in through `/api/users/login`.
+
 ## Next steps
 
 1. **Ask Claude inside HQ**: the in-app drawer still needs `/hq/api/claude` calling the Anthropic API with a server key (billed per use), plus `sample(input, { onText })` in `platform.js`. Teammates can already use HQ from their own Claude through the connector above.
-2. **Email invites and password reset**: add a Payload email adapter, then send the welcome note and use Payload's forgot-password flow instead of temporary passwords.
-3. Optional: push updates over Server-Sent Events instead of polling.
+2. Optional: push updates over Server-Sent Events instead of polling.
 
 ## Copy rules
 
