@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic'
    makes (get_connectors, get_fields, get_data) in the shape it expects. */
 
 const BASE = 'https://connectors.windsor.ai'
-const CONNECTORS = ['facebook', 'google_ads', 'pinterest', 'klaviyo'] as const
+const CONNECTORS = ['facebook', 'google_ads', 'pinterest'] as const
 type Con = (typeof CONNECTORS)[number]
 const isCon = (v: unknown): v is Con => CONNECTORS.includes(v as Con)
 const isDate = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)

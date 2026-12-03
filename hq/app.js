@@ -99,7 +99,8 @@ function dataTag(ids) {
   const ms = [].concat(ids).map(id => S.metrics[id]).filter(Boolean); if (!ms.length) return '';
   if (ms.some(m => m.example || !m.syncedAt)) return SAMPLE_TAG;
   const t = ms.map(m => m.syncedAt).sort()[0];
-  return `<span class="tag" title="Meta, Google Ads, Pinterest and Klaviyo from Windsor.ai">Windsor · ${esc(ago(t))}</span>`;
+  const src = [...new Set(ms.flatMap(m => Object.values(m.source || {})))].map(x => x === 'klaviyo' ? 'Klaviyo' : 'Windsor');
+  return `<span class="tag" title="Synced from ${esc(src.join(' and ') || 'Windsor.ai')}">${esc(src.length === 1 ? src[0] : 'Synced')} · ${esc(ago(t))}</span>`;
 }
 const opts = (map, sel, blank) => (blank != null ? `<option value="">${blank}</option>` : '') + Object.entries(map).map(([k, v]) => `<option value="${esc(k)}" ${k === sel ? 'selected' : ''}>${esc(v)}</option>`).join('');
 const teamMap = () => Object.fromEntries(teamList().map(m => [m.id, m.name]));
@@ -689,7 +690,8 @@ const INTS = [
   { id: 'slack', name: 'Slack alerts', kind: 'Delivery', desc: 'Posts pacing, ROAS and overdue-work alerts to a team channel as they happen.', fact: 'The same alerts already show under Needs attention on the Overview.',
     steps: ['Create an incoming webhook for the alerts channel', 'Choose which alerts post and when'] },
 ];
-const VIA_W = { meta: 1, google: 1, pinterest: 1, klaviyo: 1 };
+const VIA_W = { meta: 1, google: 1, pinterest: 1 };
+const DIRECT = { klaviyo: 1 };
 VIEWS.integrations = () => {
   const cl = clientList(), card = it => {
     const st = S.integrations[it.id] || {}, sk = ISTAT[st.status] ? st.status : 'none', done = it.steps.filter((_, i) => (st.steps || {})[i]).length, w = VIA_W[it.id];
@@ -697,9 +699,10 @@ VIEWS.integrations = () => {
     return `<div class="card int"><div class="top"><span class="mono">${esc(it.name.split(' ').map(x => x[0]).join('').slice(0, 2).toUpperCase())}</span><span style="flex:1"><b>${it.name}</b><small>${w ? 'Live through Windsor.ai' : it.kind}</small></span>${w ? `<span class="st ${mapped ? 'good' : 'mute'}">${mapped ? 'Via Windsor' : 'Not matched'}</span>` : `<span class="st ${ISTAT[sk][1]}">${ISTAT[sk][0]}</span>`}</div><p>${esc(it.desc)}</p><div class="fact">${w ? 'Numbers come through Windsor.ai, so no platform approval is needed for now. The checklist below is only for a direct connection later.' : esc(it.fact)}</div>
       <details data-int="${it.id}" ${UI.openInt[it.id] ? 'open' : ''}><summary>${w ? 'Direct connection checklist' : 'Setup checklist'}, ${done} of ${it.steps.length}</summary>${it.steps.map((x, i) => `<label class="check"><input type="checkbox" id="is-${it.id}-${i}" data-c="intStep" data-id="${it.id}" data-i="${i}" ${(st.steps || {})[i] ? 'checked' : ''}><span>${esc(x)}</span></label>`).join('')}<label class="field" style="margin-top:10px"><span>Notes</span><input class="in" id="in-${it.id}" data-c="intNote" data-id="${it.id}" maxlength="300" value="${esc(st.note || '')}" placeholder="Who owns this, what's blocking"></label></details>
       <div class="foot"><span style="font-size:12.5px;color:var(--muted)">${it.ch ? (on.length ? `${mapped} of ${on.length} client${on.length === 1 ? '' : 's'} ${w ? 'matched in Windsor' : 'mapped'}` : 'No clients on this channel') : 'Workspace level'}</span><span class="row">${w ? '' : `<select class="pill sm" id="st-${it.id}" data-c="intStatus" data-id="${it.id}" aria-label="${it.name} status">${opts(Object.fromEntries(Object.entries(ISTAT).map(([k, v]) => [k, v[0]])), sk)}</select>`}${it.doc ? `<a class="pill sm bare" href="${it.doc}" target="_blank" rel="noopener">Docs ↗</a>` : ''}</span></div></div>`; };
-  const manual = INTS.filter(it => !VIA_W[it.id]), ok = manual.filter(it => (S.integrations[it.id] || {}).status === 'approved').length;
-  return sec('Integrations', '06') + `<div class="head"><div><h1>Ads and email through Windsor. <span class="dim">Everything else by hand.</span></h1><p class="sublead">Meta, Google Ads, Pinterest and Klaviyo numbers sync through Windsor.ai. The rest connect one at a time with their own checklists.</p></div></div>
+  const manual = INTS.filter(it => !VIA_W[it.id] && !DIRECT[it.id]), ok = manual.filter(it => (S.integrations[it.id] || {}).status === 'approved').length;
+  return sec('Integrations', '06') + `<div class="head"><div><h1>Ads through Windsor, email direct. <span class="dim">Everything else by hand.</span></h1><p class="sublead">Meta, Google Ads and Pinterest numbers sync through Windsor.ai. Klaviyo connects with each client's own API key. The rest connect one at a time with their own checklists.</p></div></div>
   ${windsorCard()}
+  ${klaviyoCard()}
   <div class="grid g3" style="margin-top:12px">${INTS.filter(it => VIA_W[it.id]).map(card).join('')}</div>
   ${sec('Connected by hand', '', `<span>${ok} of ${manual.length} cleared</span>`, 'sub')}
   <div class="grid g3">${manual.map(card).join('')}</div>`;
@@ -974,16 +977,14 @@ try { UI.hideNotice = localStorage.getItem('pacehq.notice') === '1'; UI.clientVi
 window.addEventListener('hashchange', route);
 route(); connect();
 
-/* ── Windsor.ai: live Meta, Google Ads, Pinterest and Klaviyo numbers ── */
+/* ── Windsor.ai: live Meta, Google Ads and Pinterest numbers ────────── */
 const WS = 'Windsor.ai';
-const WCH = { meta: 'facebook', google: 'google_ads', pinterest: 'pinterest', klaviyo: 'klaviyo' };
-const WNAME = { facebook: 'Meta Ads', google_ads: 'Google Ads', pinterest: 'Pinterest Ads', klaviyo: 'Klaviyo' };
+const WCH = { meta: 'facebook', google: 'google_ads', pinterest: 'pinterest' };
+const WNAME = { facebook: 'Meta Ads', google_ads: 'Google Ads', pinterest: 'Pinterest Ads' };
 const WCAND = {
   facebook: { o: ['actions_purchase', 'actions_omni_purchase', 'transactions', 'conversions'], r: ['action_values_purchase', 'action_values_omni_purchase', 'transactionrevenue', 'conversion_value'] },
   google_ads: { o: ['conversions', 'transactions', 'all_conversions'], r: ['conversion_value', 'conversions_value', 'transactionrevenue', 'all_conversions_value'] },
   pinterest: { o: ['transactions', 'total_checkout', 'conversions'], r: ['transactionrevenue', 'total_checkout_value', 'conversion_value'] },
-  // Klaviyo: what its flows and campaigns are credited with, not every store order (the ads claim those too)
-  klaviyo: { o: ['flow_conversions,campaign_report_conversions', 'flow_conversions'], r: ['flow_conversion_value,campaign_report_conversion_value', 'flow_conversion_value'] },
 };
 const wList = v => String(v || '').split(',').map(x => x.trim()).filter(Boolean);
 const WDAYS = 60;
@@ -1020,7 +1021,7 @@ ACT.wLoad = async () => {
     }
     const n = Object.values(accounts).reduce((a, l) => a + l.length, 0);
     await intEdit('windsor', d => { d.accounts = accounts; d.fields = fields; d.loadedAt = new Date().toISOString(); d.status = n ? 'approved' : 'setup'; });
-    WUI.msg = n ? `Found ${n} ad account${n === 1 ? '' : 's'}. Match them to clients below.` : 'Windsor.ai is connected, but it has no Meta, Google Ads, Pinterest or Klaviyo accounts yet. Add them at windsor.ai first.';
+    WUI.msg = n ? `Found ${n} ad account${n === 1 ? '' : 's'}. Match them to clients below.` : 'Windsor.ai is connected, but it has no Meta, Google Ads or Pinterest accounts yet. Add them at windsor.ai first.';
   } catch (e) { WUI.err = werr(e); WUI.msg = ''; }
   WUI.busy = ''; render(true);
 };
@@ -1049,10 +1050,10 @@ ACT.wSync = async () => {
       if (!mapped.length) continue;
       const f = (w.fields || {})[con] || {}, ids = [...new Set(mapped.map(c => String(c.accounts[ch])))];
       WUI.msg = `Pulling ${WNAME[con]} for ${mapped.length} client${mapped.length === 1 ? '' : 's'}`; render(true);
-      // One pull per field pair; spend rides on the first (Klaviyo has none).
+      // One pull per field pair (a field setting can list several); spend rides on the first.
       const os = wList(f.o), rs = wList(f.r), rows = [];
       for (let g = 0; g < Math.max(1, os.length, rs.length); g++) {
-        const fl = ['date', 'account_id', ...(g || con === 'klaviyo' ? [] : ['spend']), os[g], rs[g]].filter(Boolean);
+        const fl = ['date', 'account_id', ...(g ? [] : ['spend']), os[g], rs[g]].filter(Boolean);
         if (fl.length > 2) (await wData({ connector: con, accounts: ids, fields: fl, date_from: from, date_to: to })).forEach(x => x && typeof x === 'object' && rows.push({ ...x, _o: os[g], _r: rs[g] }));
       }
       rowsIn += rows.length;
@@ -1087,9 +1088,9 @@ function windsorCard() {
   const fieldsRow = Object.values(WCH).filter(con => (acc[con] || []).length).map(con => { const f = (w.fields || {})[con] || {};
     return `<div class="kv" style="grid-template-columns:110px 1fr 1fr;gap:8px"><dt>${WNAME[con]}</dt><dd><input class="in" id="wf-${con}-o" data-c="wField" data-con="${con}" data-k="o" value="${esc(f.o || '')}" placeholder="Purchases field" aria-label="${WNAME[con]} purchases field"></dd><dd><input class="in" id="wf-${con}-r" data-c="wField" data-con="${con}" data-k="r" value="${esc(f.r || '')}" placeholder="Revenue field" aria-label="${WNAME[con]} revenue field"></dd></div>`; }).join('');
   return `<div class="card wcard">
-    <div class="int"><div class="top"><span class="mono" style="background:var(--accent)">W</span><span style="flex:1"><b>Windsor.ai</b><small>Live Meta, Google Ads, Pinterest and Klaviyo numbers</small></span><span class="st ${st[1]}">${st[0]}</span></div></div>
+    <div class="int"><div class="top"><span class="mono" style="background:var(--accent)">W</span><span style="flex:1"><b>Windsor.ai</b><small>Live Meta, Google Ads and Pinterest numbers</small></span><span class="st ${st[1]}">${st[0]}</span></div></div>
     <ol class="wsteps">
-      <li><b>Connect the ad accounts in Windsor.</b> Sign in at <a href="https://onboard.windsor.ai/" target="_blank" rel="noopener">windsor.ai ↗</a> and add Meta Ads, Google Ads, Pinterest Ads and Klaviyo. Tick every client account Pace manages.</li>
+      <li><b>Connect the ad accounts in Windsor.</b> Sign in at <a href="https://onboard.windsor.ai/" target="_blank" rel="noopener">windsor.ai ↗</a> and add Meta Ads, Google Ads and Pinterest Ads. Tick every client account Pace manages.</li>
       <li><b>Connect Windsor.ai to Pace HQ.</b> ${live ? 'Done: the API key is set on the server.' : 'Copy the API key from windsor.ai and add it to the site’s environment on Netlify as <code>WINDSOR_API_KEY</code>, then redeploy.'}</li>
       <li><b>Load accounts</b> and match each one to a client below.</li>
       <li><b>Sync.</b> Pulls the last ${WDAYS} days, by day, and replaces the sample numbers for every matched client.</li>
@@ -1099,6 +1100,104 @@ function windsorCard() {
     ${WUI.msg ? `<p class="wmsg" role="status">${esc(WUI.msg)}</p>` : ''}${WUI.err ? `<p class="wmsg bad" role="alert">${esc(WUI.err)}</p>` : ''}
     ${!WUI.err && lr && lr.ok && arr(lr.notes).length ? `<p class="wmsg">${esc(arr(lr.notes).join('. '))}.</p>` : ''}${!WUI.err && lr && !lr.ok ? `<p class="wmsg bad">Last sync failed: ${esc(lr.error || '')}</p>` : ''}
     ${has ? `<div class="tw"><table class="wmap"><thead><tr><th>Client</th>${Object.values(WCH).map(con => `<th>${WNAME[con]}</th>`).join('')}</tr></thead><tbody>${rows || '<tr><td colspan="${Object.keys(WCH).length + 1}"><small style="color:var(--muted)">Add clients first.</small></td></tr>'}</tbody></table></div>
-      <details data-int="wfields" ${UI.openInt.wfields ? 'open' : ''}><summary>Purchase and revenue fields</summary><p style="color:var(--muted);font-size:12.5px;margin:8px 0 10px">Windsor names these differently on each platform. They were picked automatically when the accounts loaded. Several fields can be added together, separated by commas: Klaviyo counts flows and campaigns this way. Change one only if Windsor's field list says otherwise.</p><div class="stack">${fieldsRow}</div></details>` : ''}
+      <details data-int="wfields" ${UI.openInt.wfields ? 'open' : ''}><summary>Purchase and revenue fields</summary><p style="color:var(--muted);font-size:12.5px;margin:8px 0 10px">Windsor names these differently on each platform. They were picked automatically when the accounts loaded. Several fields can be added together, separated by commas. Change one only if Windsor's field list says otherwise.</p><div class="stack">${fieldsRow}</div></details>` : ''}
+  </div>`;
+}
+
+/* ── Klaviyo, direct: each client's own read-only API key ───────────────
+   Keys go to /hq/api/klaviyo, which checks them with Klaviyo and keeps them
+   encrypted on the server. This page only ever sees their last four characters.
+   Sync pulls the orders and revenue Klaviyo credits to its campaigns and flows,
+   by day, into each client's numbers as the "klaviyo" channel. */
+const KUI = { state: '', canRun: false, keys: {}, busy: '', msg: '', err: '', rowErr: {} };
+async function kapi(body) {
+  const res = await fetch('/hq/api/klaviyo', { method: body ? 'POST' : 'GET', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  if (res.status === 401) { location.href = '/hq/login'; throw { code: 'unauthenticated' }; }
+  const b = await res.json().catch(() => ({}));
+  if (!res.ok) throw { code: b.code || 'unavailable', message: b.message || '' };
+  return b;
+}
+const kerr = e => e && e.code === 'blocked_by_policy' ? 'Your role can’t run integrations. Ask whoever runs Pace HQ.'
+  : e && e.message ? e.message : 'Couldn’t reach Klaviyo. Try again in a minute.';
+function kLoad() {
+  if (KUI.state) return; KUI.state = 'loading';
+  kapi().then(b => { KUI.canRun = !!b.canRun; KUI.keys = b.keys || {}; KUI.state = 'ready'; })
+    .catch(() => { KUI.state = 'failed'; }).finally(() => { if (location.hash === '#integrations') render(true); });
+}
+ACT.kSave = async el => {
+  const id = el.dataset.id, inp = $('#kk-' + id), key = inp ? inp.value.trim() : '';
+  if (!key || KUI.busy) return; KUI.busy = 'save:' + id; delete KUI.rowErr[id]; render(true);
+  try {
+    const r = await kapi({ action: 'save', client: id, key });
+    KUI.keys[id] = { last4: r.last4, addedAt: r.addedAt };
+    const c = S.clients[id];
+    if (c && !arr(c.channels).includes('klaviyo')) await edit('clients', id, d => { d.channels = [...arr(d.channels), 'klaviyo']; delete d.example; }, true);
+    toast('Klaviyo connected for ' + ((c && c.name) || 'this client') + '.');
+  } catch (e) { KUI.rowErr[id] = kerr(e); }
+  KUI.busy = ''; render(true);
+};
+ACT.kRemove = async el => {
+  const id = el.dataset.id, c = S.clients[id] || {};
+  if (KUI.busy || !confirm(`Remove the Klaviyo key for ${c.name || 'this client'}? Their synced Klaviyo numbers stay until the next sync.`)) return;
+  KUI.busy = 'remove:' + id; render(true);
+  try { await kapi({ action: 'remove', client: id }); delete KUI.keys[id]; } catch (e) { KUI.rowErr[id] = kerr(e); }
+  KUI.busy = ''; render(true);
+};
+/** Put one channel's days into a client's numbers, keeping the other channels lined up on the same dates. */
+async function putChannel(cid, from, ch, vals, src) {
+  const old = S.metrics[cid], start = pd(from), keep = {};
+  if (old && !old.example && isDate(old.start)) {
+    const off = Math.round((start - pd(old.start)) / 864e5);
+    Object.entries(old.ch || {}).forEach(([k, v]) => { if (k === ch) return; const sh = a => Array.from({ length: WDAYS }, (_, i) => +arr(a)[i + off] || 0); keep[k] = { s: sh(v.s), r: sh(v.r), o: sh(v.o) }; });
+  }
+  const source = { ...(old && !old.example ? old.source || {} : {}), [ch]: src };
+  Object.keys(source).forEach(k => { if (!keep[k] && k !== ch) delete source[k]; });
+  await persist('metrics', cid, { start: from, days: WDAYS, ch: { ...keep, [ch]: vals }, syncedAt: new Date().toISOString(), source }, true);
+}
+ACT.kSync = async () => {
+  const ids = clientList().map(c => c.id).filter(id => KUI.keys[id]);
+  if (!ids.length || KUI.busy) return; KUI.busy = 'sync'; KUI.err = ''; KUI.rowErr = {};
+  const end = addD(pd(TODAY()), -1), from = iso(addD(end, -(WDAYS - 1))), to = iso(end);
+  let tz = 'UTC'; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (e) {}
+  let ok = 0;
+  for (const id of ids) {
+    KUI.msg = `Pulling Klaviyo for ${(S.clients[id] || {}).name || id} (${ok + Object.keys(KUI.rowErr).length + 1} of ${ids.length})`; render(true);
+    try {
+      const b = await kapi({ action: 'sync', client: id, from, to, tz });
+      const fit = a => Array.from({ length: WDAYS }, (_, i) => Math.round(+arr(a)[i] || 0));
+      await putChannel(id, from, 'klaviyo', { s: Array(WDAYS).fill(0), r: fit(b.r), o: fit(b.o) }, 'klaviyo'); ok++;
+    } catch (e) { KUI.rowErr[id] = kerr(e); }
+  }
+  const bad = Object.keys(KUI.rowErr).length;
+  await intEdit('klaviyo', d => { d.status = 'approved'; d.lastSync = new Date().toISOString(); d.lastResult = { ok: !bad, clients: ok, failed: bad }; }, true);
+  KUI.msg = ok ? `Synced Klaviyo for ${ok} client${ok === 1 ? '' : 's'}, ${fD(from)} to ${fD(to)}.` : '';
+  KUI.err = bad ? `${bad} client${bad === 1 ? '' : 's'} didn’t sync. See the table.` : '';
+  KUI.busy = ''; render(true);
+};
+
+/* The Klaviyo panel on Integrations */
+function klaviyoCard() {
+  kLoad();
+  const d = S.integrations.klaviyo || {}, cl = clientList(), keyed = cl.filter(c => KUI.keys[c.id]).length, run = KUI.state === 'ready' && KUI.canRun;
+  const st = d.lastSync && keyed ? ['Synced ' + ago(d.lastSync), 'good'] : keyed ? ['Keys added', 'warn'] : ['Not connected', 'mute'];
+  // Clients on Klaviyo first, then everyone else
+  const list = [...cl].sort((a, b) => (!!KUI.keys[b.id] - !!KUI.keys[a.id]) || (arr(b.channels).includes('klaviyo') - arr(a.channels).includes('klaviyo')));
+  const rows = list.map(c => { const k = KUI.keys[c.id], e = KUI.rowErr[c.id], busy = KUI.busy.endsWith(':' + c.id);
+    return `<tr><td><b>${esc(c.name)}</b>${e ? `<small class="kerr" role="alert">${esc(e)}</small>` : ''}</td><td>${k
+      ? `<span class="row" style="gap:10px"><span class="st good">Connected</span><code class="kmask">pk_••••${esc(k.last4)}</code><small style="color:var(--muted)">added ${esc(fD(String(k.addedAt).slice(0, 10)))}</small><button class="pill sm bare" data-a="kRemove" data-id="${c.id}" ${KUI.busy ? 'disabled' : ''}>${busy ? 'Removing' : 'Remove'}</button></span>`
+      : `<span class="row kadd"><input class="in" type="password" id="kk-${c.id}" autocomplete="off" spellcheck="false" placeholder="pk_…" aria-label="${esc(c.name)} Klaviyo private API key"><button class="pill sm" data-a="kSave" data-id="${c.id}" ${KUI.busy ? 'disabled' : ''}>${busy ? 'Checking' : 'Connect'}</button></span>`}</td></tr>`; }).join('');
+  return `<div class="card wcard" style="margin-top:12px">
+    <div class="int"><div class="top"><span class="mono">K</span><span style="flex:1"><b>Klaviyo</b><small>Direct, with each client's own API key</small></span><span class="st ${st[1]}">${st[0]}</span></div></div>
+    <ol class="wsteps k3">
+      <li><b>Create a key in the client's Klaviyo.</b> Settings → Account → API keys → Create private API key. Pick <i>Read-only</i> access. <a href="https://help.klaviyo.com/hc/en-us/articles/7423954176283" target="_blank" rel="noopener">How ↗</a></li>
+      <li><b>Paste it next to the client below.</b> It's checked with Klaviyo, then kept encrypted on the server. Nobody can view it again, here or in Claude.</li>
+      <li><b>Sync.</b> Pulls the last ${WDAYS} days of orders and revenue Klaviyo credits to its campaigns and flows. No spend, so it never changes ROAS.</li>
+    </ol>
+    ${KUI.state === 'failed' ? `<p class="wmsg bad">Couldn't check which clients have Klaviyo keys. Reload the page to try again.</p>`
+      : KUI.state !== 'ready' ? `<p class="wmsg">Checking Klaviyo keys</p>`
+      : !KUI.canRun ? `<p class="fact">Your role can't manage integrations, so keys can't be added from here. Synced Klaviyo numbers still show on each client.</p>`
+      : `<div class="row"><button class="btn solid" data-a="kSync" ${KUI.busy || !keyed ? 'disabled' : ''}>${KUI.busy === 'sync' ? 'Syncing' : 'Sync Klaviyo'}</button><span style="color:var(--muted);font-size:12.5px">${keyed} client${keyed === 1 ? '' : 's'} connected${d.lastSync ? ' · last sync ' + esc(fD(d.lastSync.slice(0, 10))) + ', ' + ago(d.lastSync) : ''}</span></div>`}
+    ${KUI.msg ? `<p class="wmsg" role="status">${esc(KUI.msg)}</p>` : ''}${KUI.err ? `<p class="wmsg bad" role="alert">${esc(KUI.err)}</p>` : ''}
+    ${run ? `<div class="tw"><table class="wmap kmap"><thead><tr><th>Client</th><th>Klaviyo API key</th></tr></thead><tbody>${rows || '<tr><td colspan="2"><small style="color:var(--muted)">Add clients first.</small></td></tr>'}</tbody></table></div>` : ''}
   </div>`;
 }

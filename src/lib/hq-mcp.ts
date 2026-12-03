@@ -120,7 +120,7 @@ function perf(m: D | undefined) {
     last30: sum(m.days - 30, m.days - 1),
     prior30: sum(m.days - 60, m.days - 31),
     channels: Object.keys(m.ch),
-    source: m.example || !m.syncedAt ? 'sample data, not real numbers' : 'Windsor.ai, synced ' + m.syncedAt,
+    source: m.example || !m.syncedAt ? 'sample data, not real numbers' : ([...new Set(Object.values((m.source || {}) as Record<string, string>))].map(s => (s === 'klaviyo' ? 'Klaviyo' : 'Windsor.ai')).join(' and ') || 'Windsor.ai') + ', synced ' + m.syncedAt,
   }
 }
 
