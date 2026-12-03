@@ -1125,7 +1125,7 @@ function kLoad() {
     .catch(() => { KUI.state = 'failed'; }).finally(() => { if (location.hash === '#integrations') render(true); });
 }
 ACT.kSave = async el => {
-  const id = el.dataset.id, inp = $('#kk-' + id), key = inp ? inp.value.trim() : '';
+  const id = el.dataset.id, inp = $('#kk-' + id), key = inp ? inp.value.replace(/[^!-~]/g, '') : '';
   if (!key || KUI.busy) return; KUI.busy = 'save:' + id; delete KUI.rowErr[id]; render(true);
   try {
     const r = await kapi({ action: 'save', client: id, key });
