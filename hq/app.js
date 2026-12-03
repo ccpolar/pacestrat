@@ -1428,18 +1428,30 @@ async function repFontCss() {
     repFont = `@font-face{font-family:"Inter Tight";src:url(${u}) format("woff2");font-weight:400 700}`; } catch (e) { repFont = ''; }
   return repFont;
 }
-async function repJpeg(html, font) {
+/* Slides are drawn at twice their layout size, 3840×2160 (4K), and stored losslessly
+   (Flate, like a PNG) so text and edges stay sharp. JPEG is only the fallback for
+   browsers without CompressionStream. */
+const REP_SCALE = 2, REP_W = 1920 * REP_SCALE, REP_H = 1080 * REP_SCALE;
+async function repImage(html, font) {
   const host = document.createElement('div'); host.innerHTML = `<style>${font}${REP_CSS}</style>${html}`;
   const xhtml = new XMLSerializer().serializeToString(host);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080"><foreignObject x="0" y="0" width="1920" height="1080">${xhtml}</foreignObject></svg>`;
+  // The SVG's own size is 4K and its viewBox the 1920×1080 layout, so the slide is rendered at 4K, not scaled up afterwards.
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${REP_W}" height="${REP_H}" viewBox="0 0 1920 1080"><foreignObject x="0" y="0" width="1920" height="1080">${xhtml}</foreignObject></svg>`;
   const img = new Image(); img.decoding = 'sync'; img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
   await img.decode(); await new Promise(r => setTimeout(r, 60));
-  const cv = document.createElement('canvas'); cv.width = 1920; cv.height = 1080; const ctx = cv.getContext('2d');
-  ctx.drawImage(img, 0, 0); await new Promise(r => setTimeout(r, 30)); ctx.drawImage(img, 0, 0);
-  const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.92));
-  return new Uint8Array(await blob.arrayBuffer());
+  const cv = document.createElement('canvas'); cv.width = REP_W; cv.height = REP_H; const ctx = cv.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, REP_W, REP_H); await new Promise(r => setTimeout(r, 30)); ctx.drawImage(img, 0, 0, REP_W, REP_H);
+  if (typeof CompressionStream === 'function') {
+    const px = ctx.getImageData(0, 0, REP_W, REP_H).data, rgb = new Uint8Array(REP_W * REP_H * 3);
+    for (let i = 0, j = 0; i < px.length; i += 4, j += 3) { rgb[j] = px[i]; rgb[j + 1] = px[i + 1]; rgb[j + 2] = px[i + 2]; }
+    const z = await new Response(new Blob([rgb]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer();
+    return { data: new Uint8Array(z), filter: 'FlateDecode' };
+  }
+  const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.95));
+  return { data: new Uint8Array(await blob.arrayBuffer()), filter: 'DCTDecode' };
 }
-/* A PDF of full-page JPEGs, 1440×810 pt (1920×1080 at 96 dpi). */
+/* A PDF of full-page images, 1440×810 pt (the 1920×1080 layout at 96 dpi), each image 3840×2160. */
 function repPdf(jpegs, title) {
   const enc = new TextEncoder(), parts = [], offs = []; let len = 0;
   const put = x => { const b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); len += b.length; };
@@ -1454,7 +1466,7 @@ function repPdf(jpegs, title) {
     const p = 4 + i * 3, c = p + 1, im = p + 2, cs = 'q 1440 0 0 810 0 0 cm /Im0 Do Q';
     obj(p, () => put(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1440 810] /Resources << /XObject << /Im0 ${im} 0 R >> >> /Contents ${c} 0 R >>`));
     obj(c, () => put(`<< /Length ${cs.length} >>\nstream\n${cs}\nendstream`));
-    obj(im, () => { put(`<< /Type /XObject /Subtype /Image /Width 1920 /Height 1080 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${j.length} >>\nstream\n`); put(j); put('\nendstream'); });
+    obj(im, () => { put(`<< /Type /XObject /Subtype /Image /Width ${REP_W} /Height ${REP_H} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /${j.filter} /Length ${j.data.length} >>\nstream\n`); put(j.data); put('\nendstream'); });
   });
   const total = 4 + n * 3, x = len;
   put(`xref\n0 ${total}\n0000000000 65535 f \n` + Array.from({ length: total - 1 }, (_, i) => String(offs[i + 1]).padStart(10, '0') + ' 00000 n \n').join(''));
@@ -1496,7 +1508,7 @@ ACT.repGo = async el => {
   REPUI.busy = true; el.disabled = true; el.textContent = 'Building';
   try {
     const { slides, T } = repSlides(R), font = await repFontCss(), jpgs = [];
-    for (let i = 0; i < slides.length; i++) { out.innerHTML = `<p class="wmsg">Drawing slide ${i + 1} of ${slides.length}</p>`; jpgs.push(await repJpeg(repFrame(R, slides[i], i), font)); }
+    for (let i = 0; i < slides.length; i++) { out.innerHTML = `<p class="wmsg">Drawing slide ${i + 1} of ${slides.length}</p>`; jpgs.push(await repImage(repFrame(R, slides[i], i), font)); }
     const safe = s => String(s).replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '');
     const name = `${safe(R.c.name || 'Client')}_${n}-day_Report_${safe(rpD(R.from))}-${safe(rpD(R.to))}_${pd(R.to).getFullYear()}.pdf`;
     const url = URL.createObjectURL(repPdf(jpgs, `${R.c.name} — ${n}-day report, ${rpD(R.from)} – ${rpD(R.to, 1)}`));
