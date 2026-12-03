@@ -108,16 +108,17 @@ const clientMap = () => Object.fromEntries(clientList().map(c => [c.id, c.name])
 /* ── Metrics (sample until ad accounts are connected) ───────────────── */
 const M = cid => { const m = S.metrics[cid]; return m && m.ch && m.days && isDate(m.start) ? m : null; };
 const mEnd = m => addD(pd(m.start), m.days - 1);
+const inCh = (only, k) => !only || (Array.isArray(only) ? !only.length || only.includes(k) : k === only);
 function sumRange(m, a, b, only) {
   const t = { s: 0, r: 0, pr: 0, o: 0 };
   for (const [k, v] of Object.entries(m.ch)) {
-    if (only && k !== only) continue;
+    if (!inCh(only, k)) continue;
     for (let i = Math.max(0, a); i <= b; i++) { const s = +arr(v.s)[i] || 0, r = +arr(v.r)[i] || 0; t.s += s; t.r += r; if (k !== 'klaviyo') { t.pr += r; t.o += +arr(v.o)[i] || 0; } }
   }
   t.roas = t.s ? t.pr / t.s : 0; t.cpa = t.o ? t.s / t.o : 0; return t;
 }
 const kp = (cid, n = 30, only) => { const m = M(cid); if (!m) return null; return { cur: sumRange(m, m.days - n, m.days - 1, only), prev: sumRange(m, m.days - 2 * n, m.days - n - 1, only), m }; };
-const dailySeries = (m, key, n = 30) => Array.from({ length: n }, (_, j) => { const i = m.days - n + j; let t = 0; for (const [k, v] of Object.entries(m.ch)) t += +arr(v[key])[i] || 0; return t; });
+const dailySeries = (m, key, n = 30, only) => Array.from({ length: n }, (_, j) => { const i = m.days - n + j; let t = 0; for (const [k, v] of Object.entries(m.ch)) if (inCh(only, k)) t += +arr(v[key])[i] || 0; return t; });
 function rollup(n = 30) {
   const ids = Object.keys(S.clients).filter(M); if (!ids.length) return null;
   const z = () => ({ s: 0, r: 0, pr: 0, o: 0 }), cur = z(), prev = z(); let spendD = Array(n).fill(0), revD = Array(n).fill(0), end = null;
@@ -535,23 +536,45 @@ VIEWS.client = () => {
   const tabs = { ...(can('perf') ? { performance: ['Performance', ''] } : {}), assets: ['Assets', arr(c.assets).length], info: ['Info', ''], links: ['Links', arr(c.links).length], work: ['Work', openT.length] };
   const tab = tabs[UI.tab] ? UI.tab : Object.keys(tabs)[0];
   return sec('Client hub', '03', `<span class="st ${st[1]}">${st[0]}</span>`) + `<a class="crumb" href="#clients">← All clients</a>
-  <div class="head"><div><h1>${esc(c.name)} <span class="dim">${esc(c.industry || '')}</span></h1><div class="row" style="margin-top:12px">${arr(c.channels).map(ch => `<span class="tag">${esc(CHN[ch] || ch)}</span>`).join('')}<span style="color:var(--muted);font-size:13px">${c.since ? 'Since ' + fD(c.since + '-01', { month: 'short', year: 'numeric' }) : ''}</span>${avs([c.lead, ...arr(c.team).filter(x => x !== c.lead)])}</div></div>
+  <div class="head"><div><h1>${esc(c.name)} <span class="dim">${esc(c.industry || '')}</span></h1><div class="row" style="margin-top:12px">${chPills(c, id)}<span style="color:var(--muted);font-size:13px">${c.since ? 'Since ' + fD(c.since + '-01', { month: 'short', year: 'numeric' }) : ''}</span>${avs([c.lead, ...arr(c.team).filter(x => x !== c.lead)])}</div></div>
     <div class="row"><button class="pill" data-a="editclient" data-id="${id}">Edit client</button><button class="btn plus" data-a="newtask" data-client="${id}">New assignment</button></div></div>
   <div class="tabs" role="tablist">${Object.entries(tabs).map(([k, [l, n]]) => `<button role="tab" aria-selected="${k === tab}" class="${k === tab ? 'on' : ''}" data-a="tab" data-t="${k}">${l}${n !== '' ? `<em>${n}</em>` : ''}</button>`).join('')}</div>` + CT[tab](c, id, tasks);
 };
 ACT.tab = el => { UI.tab = el.dataset.t; render(true); };
+/* Channel pills: with numbers for two or more channels, each pill filters Performance.
+   None picked means all of them, combined. */
+UI.chf = UI.chf || {};
+const chData = id => { const m = M(id); return m ? Object.keys(m.ch) : []; };
+const chSel = id => { const have = chData(id), sel = arr(UI.chf[id]).filter(ch => have.includes(ch)); return sel.length && sel.length < have.length ? sel : []; };
+function chPills(c, id) {
+  const have = can('perf') ? chData(id) : [], sel = chSel(id), list = [...new Set([...arr(c.channels), ...have])];
+  if (have.length < 2) return arr(c.channels).map(ch => `<span class="tag">${esc(CHN[ch] || ch)}</span>`).join('');
+  return list.map(ch => have.includes(ch)
+    ? `<button type="button" class="tag chf${!sel.length || sel.includes(ch) ? ' on' : ''}" data-a="chf" data-id="${id}" data-ch="${esc(ch)}" aria-pressed="${sel.includes(ch)}" title="${sel.includes(ch) ? 'Remove from' : 'Show only'} ${esc(CHN[ch] || ch)}">${esc(CHN[ch] || ch)}</button>`
+    : `<span class="tag">${esc(CHN[ch] || ch)}</span>`).join('')
+    + (sel.length ? `<button type="button" class="tag chf all" data-a="chf" data-id="${id}" data-ch="">All</button>` : '');
+}
+ACT.chf = el => {
+  const id = el.dataset.id, ch = el.dataset.ch, have = chData(id); let sel = chSel(id);
+  if (!ch) sel = [];
+  else if (!sel.length) sel = [ch];
+  else sel = sel.includes(ch) ? sel.filter(x => x !== ch) : [...sel, ch];
+  UI.chf[id] = sel.length >= have.length ? [] : sel;
+  if (UI.tab !== 'performance' && can('perf')) UI.tab = 'performance';
+  render(true);
+};
 const CT = {};
 CT.performance = (c, id) => {
-  const k = kp(id, 30), p = can('money') && pacing(id);
+  const sel = chSel(id), k = kp(id, 30, sel), p = can('money') && pacing(id);
   if (!k) return `<div class="empty"><b>No performance data yet</b>Map this client's account IDs in Info, then connect the platforms in <a href="#integrations">Integrations</a>.</div>`;
   const m = k.m, dates = Array.from({ length: 30 }, (_, j) => iso(addD(pd(m.start), m.days - 30 + j))), g = c.goalRoas ? k.cur.roas >= c.goalRoas : null;
   const tile = (l, v, d) => `<div class="card kpi"><h3>${l}</h3><div class="v num">${v}</div><div class="foot"><span>${d} vs prior 30 days</span></div></div>`;
-  const tot = k.cur.s || 1, chRows = Object.keys(m.ch).map(ch => ({ ch, ...sumRange(m, m.days - 30, m.days - 1, ch) })).sort((a, b) => b.s - a.s || b.r - a.r).map(r => `<tr><td><b>${esc(CHN[r.ch] || r.ch)}</b></td><td class="r num">${r.s ? money(r.s) : '–'}</td><td style="width:22%">${r.s ? `<div class="bar"><i style="width:${(r.s / tot * 100).toFixed(1)}%"></i></div>` : '<small style="color:var(--muted)">Owned channel</small>'}</td><td class="r num">${money(r.r)}</td><td class="r num">${r.s ? r.roas.toFixed(2) : '–'}</td><td class="r num">${r.s ? money(r.cpa) : '–'}</td></tr>`).join('');
-  return `<div class="row" style="margin-bottom:12px;justify-content:space-between"><span style="color:var(--muted);font-size:13px">${range(m, 30)}</span>${dataTag(id)}</div>
+  const tot = k.cur.s || 1, chRows = Object.keys(m.ch).filter(ch => inCh(sel, ch)).map(ch => ({ ch, ...sumRange(m, m.days - 30, m.days - 1, ch) })).sort((a, b) => b.s - a.s || b.r - a.r).map(r => `<tr><td><b>${esc(CHN[r.ch] || r.ch)}</b></td><td class="r num">${r.s ? money(r.s) : '–'}</td><td style="width:22%">${r.s ? `<div class="bar"><i style="width:${(r.s / tot * 100).toFixed(1)}%"></i></div>` : '<small style="color:var(--muted)">Owned channel</small>'}</td><td class="r num">${money(r.r)}</td><td class="r num">${r.s ? r.roas.toFixed(2) : '–'}</td><td class="r num">${r.s ? money(r.cpa) : '–'}</td></tr>`).join('');
+  return `<div class="row" style="margin-bottom:12px;justify-content:space-between"><span style="color:var(--muted);font-size:13px">${range(m, 30)}${sel.length ? ` · <b style="color:var(--ink);font-weight:500">${esc(sel.map(ch => CHN[ch] || ch).join(' + '))} only</b> · <a href="#" data-a="chf" data-id="${id}" data-ch="">Show all channels</a>` : ''}</span>${dataTag(id)}</div>
   <div class="grid g4">${tile('Ad spend', big$(k.cur.s), delta(k.cur.s, k.prev.s))}${tile('Attributed revenue', big$(k.cur.r), delta(k.cur.r, k.prev.r))}${tile('ROAS', k.cur.roas.toFixed(2) + '<s>x</s>', delta(k.cur.roas, k.prev.roas))}${tile('Cost per purchase', money(k.cur.cpa), delta(k.cur.cpa, k.prev.cpa, true))}</div>
-  <div class="grid g21" style="margin-top:12px"><div class="card"><h3>Revenue and spend by day <span class="legend"><span><i style="background:#171717"></i>Revenue</span><span><i style="background:#EF4136"></i>Spend</span></span></h3>${lineChart('c-' + id, dates, [{ name: 'Revenue', color: '#171717', vals: dailySeries(m, 'r') }, { name: 'Spend', color: '#EF4136', vals: dailySeries(m, 's') }], 430)}</div>
+  <div class="grid g21" style="margin-top:12px"><div class="card"><h3>Revenue and spend by day <span class="legend"><span><i style="background:#171717"></i>Revenue</span><span><i style="background:#EF4136"></i>Spend</span></span></h3>${lineChart('c-' + id, dates, [{ name: 'Revenue', color: '#171717', vals: dailySeries(m, 'r', 30, sel) }, { name: 'Spend', color: '#EF4136', vals: dailySeries(m, 's', 30, sel) }], 430)}</div>
   <div class="stack">${p ? `<div class="card"><h3>Budget pace, ${p.e.toLocaleDateString('en-US', { month: 'long' })} <span class="st ${p.off ? 'warn' : 'good'}">${p.off ? (p.ratio > 1 ? 'Over pace' : 'Under pace') : 'On pace'}</span></h3><div class="kpi"><div class="v num" style="font-size:32px">${money(p.mtd)} <span style="color:var(--grey)">of ${s$(p.budget)}</span></div></div>${pacingBar(p)}<p style="color:var(--muted);font-size:12.5px;margin-top:10px">Day ${p.dom} of ${p.dim}. At this rate the month lands at ${money(p.proj)}, ${Math.abs((p.proj / p.budget - 1) * 100).toFixed(0)}% ${p.proj > p.budget ? 'over' : 'under'} budget.</p></div>` : ''}
-    <div class="card"><h3>ROAS goal ${g === null ? '' : `<span class="st ${g ? 'good' : 'crit'}">${g ? 'On goal' : 'Below goal'}</span>`}</h3><div class="kv"><dt>Goal</dt><dd class="num">${c.goalRoas ? (+c.goalRoas).toFixed(1) + 'x' : 'Not set'}</dd><dt>Last 30 days</dt><dd class="num">${k.cur.roas.toFixed(2)}x</dd><dt>Last 7 days</dt><dd class="num">${kp(id, 7).cur.roas.toFixed(2)}x</dd></div></div>
+    <div class="card"><h3>ROAS goal ${g === null ? '' : `<span class="st ${g ? 'good' : 'crit'}">${g ? 'On goal' : 'Below goal'}</span>`}</h3><div class="kv"><dt>Goal</dt><dd class="num">${c.goalRoas ? (+c.goalRoas).toFixed(1) + 'x' : 'Not set'}</dd><dt>Last 30 days</dt><dd class="num">${k.cur.roas.toFixed(2)}x</dd><dt>Last 7 days</dt><dd class="num">${kp(id, 7, sel).cur.roas.toFixed(2)}x</dd></div></div>
     ${p && c.feePct ? `<div class="card dark"><h3>Performance fee, month to date</h3><div class="kpi"><div class="v num" style="font-size:32px">${money(p.rev * c.feePct / 100)}</div></div><p style="color:var(--grey);font-size:12.5px">${(+c.feePct)}% of ${money(p.rev)} in paid revenue. Estimate only, from the fee set in Edit client.</p></div>` : ''}</div></div>
   <div class="card tw" style="margin-top:12px"><h3>By channel</h3><table><thead><tr><th>Channel</th><th class="r">Spend</th><th>Share of spend</th><th class="r">Revenue</th><th class="r">ROAS</th><th class="r">Cost per purchase</th></tr></thead><tbody>${chRows}</tbody></table></div>`;
 };
