@@ -539,7 +539,7 @@ VIEWS.client = () => {
   const tab = tabs[UI.tab] ? UI.tab : Object.keys(tabs)[0];
   return sec('Client hub', '03', `<span class="st ${st[1]}">${st[0]}</span>`) + `<a class="crumb" href="#clients">← All clients</a>
   <div class="head"><div><h1>${esc(c.name)} <span class="dim">${esc(c.industry || '')}</span></h1><div class="row" style="margin-top:12px">${chPills(c, id)}<span style="color:var(--muted);font-size:13px">${c.since ? 'Since ' + fD(c.since + '-01', { month: 'short', year: 'numeric' }) : ''}</span>${avs([c.lead, ...arr(c.team).filter(x => x !== c.lead)])}</div></div>
-    <div class="row"><button class="pill" data-a="editclient" data-id="${id}">Edit client</button><button class="btn plus" data-a="newtask" data-client="${id}">New assignment</button></div></div>
+    <div class="row">${can('perf') && M(id) ? `<button class="pill" data-a="repOpen" data-id="${id}">Report PDF</button>` : ''}<button class="pill" data-a="editclient" data-id="${id}">Edit client</button><button class="btn plus" data-a="newtask" data-client="${id}">New assignment</button></div></div>
   <div class="tabs" role="tablist">${Object.entries(tabs).map(([k, [l, n]]) => `<button role="tab" aria-selected="${k === tab}" class="${k === tab ? 'on' : ''}" data-a="tab" data-t="${k}">${l}${n !== '' ? `<em>${n}</em>` : ''}</button>`).join('')}</div>` + CT[tab](c, id, tasks);
 };
 ACT.tab = el => { UI.tab = el.dataset.t; render(true); };
@@ -1201,3 +1201,285 @@ function klaviyoCard() {
     ${run ? `<div class="tw"><table class="wmap kmap"><thead><tr><th>Client</th><th>Klaviyo API key</th></tr></thead><tbody>${rows || '<tr><td colspan="2"><small style="color:var(--muted)">Add clients first.</small></td></tr>'}</tbody></table></div>` : ''}
   </div>`;
 }
+
+/* ── Client report PDF ──────────────────────────────────────────────────
+   The PACE client report deck (from the pace-client-report skill: 1920×1080
+   slides, red cover and close, dark body slides, the same type scale and
+   colours), filled from the numbers synced into HQ for the last 7 or 30 days
+   against the period before. Each slide is drawn in the browser and written
+   into a PDF here, so nothing new is installed and no data leaves the page.
+   The skill's standing rules apply to the copy: never suggest pausing ads,
+   budget moves happen "in steps" and "with your approval", no claims the
+   numbers can't back, and internal facts (goals, fees, pacing) stay out of
+   the deck: they show in HQ only. */
+const RP = { RED: '#EF4136', DARK: '#171717', LIGHT: '#F5F3EF', SOFT: '#B8B5B0', MUTED: '#8a8784', RULE: '#333333', GREEN: '#4CC37A', AMBER: '#E8A33D' };
+const REPUI = { busy: false };
+
+/* numbers */
+const rp$ = n => '$' + Math.round(n).toLocaleString('en-US');
+const rp$2 = n => '$' + (+n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const rpN = n => Math.round(n).toLocaleString('en-US');
+const rpX = n => (+n || 0).toFixed(2) + 'x';
+const rpChg = (a, b) => !b ? (a ? 'New' : '—') : (a - b) / b >= 0 ? '+' + Math.round((a - b) / b * 100) + '%' : '−' + Math.abs(Math.round((a - b) / b * 100)) + '%';
+const rpD = (s, y) => fD(s, y ? { month: 'short', day: 'numeric', year: 'numeric' } : { month: 'short', day: 'numeric' });
+const rpUp = (a, b) => b ? (a - b) / b : 0;
+
+function repData(id, n, chans) {
+  const m = M(id); if (!m || m.days < 2 * n) return null;
+  const c = S.clients[id] || {}, end = mEnd(m), a = m.days - n, pa = m.days - 2 * n;
+  const sumCh = (k, x, y) => { const v = m.ch[k] || {}, t = { s: 0, r: 0, o: 0 }; for (let i = x; i <= y; i++) { t.s += +arr(v.s)[i] || 0; t.r += +arr(v.r)[i] || 0; t.o += +arr(v.o)[i] || 0; } return t; };
+  const ch = {}; chans.forEach(k => { ch[k] = { cur: sumCh(k, a, m.days - 1), prev: sumCh(k, pa, a - 1), d: Array.from({ length: n }, (_, j) => { const v = m.ch[k] || {}, i = a + j; return { s: +arr(v.s)[i] || 0, r: +arr(v.r)[i] || 0, o: +arr(v.o)[i] || 0 }; }) }; });
+  const paid = chans.filter(k => !OWNED.includes(k)), email = chans.filter(k => OWNED.includes(k));
+  const tot = (list, w) => list.reduce((t, k) => ({ s: t.s + ch[k][w].s, r: t.r + ch[k][w].r, o: t.o + ch[k][w].o }), { s: 0, r: 0, o: 0 });
+  const days = Array.from({ length: n }, (_, j) => { const date = iso(addD(end, -n + 1 + j)); let s = 0, r = 0, o = 0, er = 0;
+    paid.forEach(k => { s += ch[k].d[j].s; r += ch[k].d[j].r; o += ch[k].d[j].o; }); email.forEach(k => { er += ch[k].d[j].r; }); return { date, s, r, o, er, all: r + er }; });
+  return { id, c, m, n, chans, paid, email, ch, days, ads: { cur: tot(paid, 'cur'), prev: tot(paid, 'prev') }, mail: { cur: tot(email, 'cur'), prev: tot(email, 'prev') },
+    from: iso(addD(end, -n + 1)), to: iso(end), pfrom: iso(addD(end, -2 * n + 1)), pto: iso(addD(end, -n)), sample: !!(m.example || !m.syncedAt), unit: n === 7 ? 'week' : 'month' };
+}
+
+/* the deck's building blocks, after deck_template.py */
+const rHead = (k, t) => `<p style="font-size:24px;color:${RP.RED};letter-spacing:2px;text-transform:uppercase">${k}</p><h2 style="font-size:84px;font-weight:500;letter-spacing:-3.5px;line-height:1.0;text-transform:uppercase;margin-top:-8px">${t}</h2>`;
+const rTile = (v, l, red, size = 72, sub = '') => `<div style="display:flex;flex-direction:column;gap:8px;border-top:1px solid ${RP.RULE};padding-top:20px"><p style="font-size:${size}px;font-weight:500;letter-spacing:-2.5px;line-height:1;color:${red ? RP.RED : RP.LIGHT}">${v}</p><p style="font-size:20px;text-transform:uppercase;letter-spacing:1px;color:${RP.LIGHT}">${l}</p><p style="font-size:19px;color:${RP.SOFT}">${sub}</p></div>`;
+const rP = t => `<p style="font-size:26px;line-height:1.42;color:${RP.LIGHT}">${t}</p>`;
+const rNote = t => `<p style="font-size:17px;color:${RP.MUTED};line-height:1.4">${t}</p>`;
+const rTbl = (h, rows, cols, fs = 22) => `<div style="display:grid;grid-template-columns:${cols};font-size:${fs}px">${h.map(x => `<div style="font-size:15px;color:${RP.MUTED};text-transform:uppercase;letter-spacing:1px;padding:0 0 10px 0;border-bottom:1px solid #555">${x}</div>`).join('')}${rows.map(r => r.map(([v, st]) => `<div style="padding:11px 0;border-bottom:1px solid ${RP.RULE};${st || ''}">${v}</div>`).join('')).join('')}</div>`;
+const rTiles = (list, size = 72) => `<div style="display:grid;grid-template-columns:repeat(${list.length},1fr);gap:40px">${list.map(([v, l, red, sub]) => rTile(v, l, red, size, sub)).join('')}</div>`;
+const S_ = `color:${RP.SOFT}`, G_ = `color:${RP.GREEN};font-weight:600`, AM_ = `color:${RP.AMBER};font-weight:600`, RD_ = `color:${RP.RED};font-weight:600`;
+/* Change, coloured from the client's side: up is good unless it's a cost. */
+const rChgSt = (a, b, costly, neutral) => { if (neutral || !b) return S_; const d = (a - b) / b; if (Math.abs(d) < 0.03) return S_; const good = costly ? d < 0 : d > 0; return good ? G_ : Math.abs(d) > 0.15 ? RD_ : AM_; };
+
+function rChart(R) {
+  const W = 1664, H = 470, padL = 90, padB = 54, padT = 46, n = R.days.length, raw = Math.max(1, ...R.days.map(d => Math.max(d.all, d.s)));
+  const p10 = 10 ** Math.floor(Math.log10(raw / 4)), stepV = [1, 2, 2.5, 5, 10].map(x => x * p10).find(x => x * 4 >= raw), maxV = stepV * 4 * 1.06;
+  const step = (W - padL) / n, bw = Math.min(42, step * 0.36), y = v => padT + (H - padT - padB) * (1 - v / maxV);
+  const ticks = [0, 1, 2, 3, 4].map(i => stepV * i);
+  const peaks = [...R.days.map((d, i) => [d.all, i])].sort((a, b) => b[0] - a[0]).slice(0, n > 7 ? 3 : 2).filter(p => p[0] > 0).map(p => p[1]);
+  let s = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="display:block">`;
+  ticks.forEach(t => { s += `<line x1="${padL}" x2="${W}" y1="${y(t)}" y2="${y(t)}" stroke="#333" stroke-width="1.2"/><text x="${padL - 14}" y="${y(t) + 6}" text-anchor="end" font-size="17" fill="#888">${rp$(t)}</text>`; });
+  R.days.forEach((d, i) => { const cx = padL + step * i + step / 2;
+    s += `<rect x="${cx - bw}" y="${y(d.all)}" width="${bw}" height="${Math.max(0, y(0) - y(d.all))}" fill="${RP.RED}"/><rect x="${cx}" y="${y(d.s)}" width="${bw}" height="${Math.max(0, y(0) - y(d.s))}" fill="#7a7a7a"/>`;
+    const dt = pd(d.date), lbl = n === 7 ? dt.toLocaleDateString('en-US', { weekday: 'short' }) + ' ' + dt.getDate() : (i === 0 || dt.getDate() === 1 ? dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : String(dt.getDate()));
+    s += `<text x="${cx}" y="${H - padB + 30}" text-anchor="middle" font-size="${n === 7 ? 19 : 15}" fill="#ddd">${lbl}</text>`;
+    if (peaks.includes(i)) s += `<text x="${cx - bw / 2}" y="${y(d.all) - 10}" text-anchor="middle" font-size="18" fill="#fff">${rp$(d.all)}</text>`; });
+  s += `<rect x="${padL}" y="4" width="16" height="16" fill="${RP.RED}"/><text x="${padL + 26}" y="18" font-size="18" fill="#ddd">${R.email.length && R.paid.length ? 'Revenue, ads + email' : 'Revenue'}</text>`;
+  if (R.paid.length) s += `<rect x="${padL + 280}" y="4" width="16" height="16" fill="#7a7a7a"/><text x="${padL + 306}" y="18" font-size="18" fill="#ddd">Ad spend</text>`;
+  return s + '</svg>';
+}
+
+/* What the numbers say, in the skill's voice. */
+function repStory(R) {
+  const A = R.ads.cur, Ap = R.ads.prev, E = R.mail.cur, Ep = R.mail.prev, all = A.r + E.r, allP = Ap.r + Ep.r, roas = A.s ? A.r / A.s : 0, roasP = Ap.s ? Ap.r / Ap.s : 0;
+  const cpa = A.o ? A.s / A.o : 0, cpaP = Ap.o ? Ap.s / Ap.o : 0, U = R.unit, nm = R.n === 7 ? '7 days' : '30 days';
+  const paidRows = R.paid.map(k => { const c = R.ch[k].cur, p = R.ch[k].prev; return { k, name: CHN[k] || k, ...c, roas: c.s ? c.r / c.s : 0, roasP: p.s ? p.r / p.s : 0, p }; });
+  const ranked = paidRows.filter(x => x.s > 0).sort((a, b) => b.roas - a.roas), best = ranked[0], worst = ranked[ranked.length - 1];
+  const bestDay = [...R.days].sort((a, b) => b.all - a.all)[0];
+  const share = all ? E.r / all : 0, dAll = rpUp(all, allP);
+  const trend = (a, b) => !b ? `with nothing to compare in the ${nm} before` : Math.abs(rpUp(a, b)) < 0.03 ? `about level with the ${nm} before` : rpUp(a, b) > 0 ? `up ${Math.round(rpUp(a, b) * 100)}% on the ${nm} before` : `down ${Math.round(-rpUp(a, b) * 100)}% on the ${nm} before`;
+  const cover = allP && dAll > 0.15 ? ['Revenue', 'up ' + Math.round(dAll * 100) + '%'] : allP && dAll < -0.15 ? (roasP && roas > roasP * 1.15 ? ['Sharper', 'returns'] : ['A quieter', U]) : ['Holding', 'steady'];
+  const sumHead = !allP ? (R.paid.length ? `${rp$(all)} in ${nm}` : 'Email at work') : dAll > 0.15 ? `${Math.round(dAll * 100)}% more revenue` : dAll < -0.15 ? `Down ${Math.round(-dAll * 100)}%, with next steps` : 'Steady as it goes';
+  const keyHead = !A.s ? 'The numbers side by side' : rpUp(A.s, Ap.s) > 0.1 && rpUp(A.r, Ap.r) > 0.1 ? 'More spend, more sales' : roasP && roas > roasP * 1.1 ? 'More back per ad dollar' : roasP && roas < roasP * 0.9 ? 'Returns came in lower' : 'Steady returns';
+  const calls = [], add = (k, t, b) => { if (calls.length < 6 && !calls.some(x => x[1] === t)) calls.push([k, t, b]); };
+  if (allP && dAll > 0.15) add('WIN', `Revenue up ${Math.round(dAll * 100)}%`, `${rp$(all)} vs ${rp$(allP)} in the ${nm} before.`);
+  if (roasP && A.s && rpUp(roas, roasP) > 0.15) add('WIN', `ROAS up to ${rpX(roas)}`, `From ${rpX(roasP)}, on ${rp$(A.s)} of ad spend.`);
+  if (cpaP && cpa && rpUp(cpa, cpaP) < -0.15) add('WIN', 'Orders cost less', `${rp$2(cpa)} per order, down from ${rp$2(cpaP)}.`);
+  if (best && best.o > 0) add('WIN', `${best.name} at ${rpX(best.roas)}`, `${rp$(best.r)} from ${rpN(best.o)} orders on ${rp$(best.s)}.`);
+  if (E.r && share >= 0.2) add('WIN', 'Email and SMS pulled weight', `${rp$(E.r)}, ${Math.round(share * 100)}% of revenue, credited to Klaviyo campaigns and flows.`);
+  if (bestDay && bestDay.all > 0) add('WIN', `${rpD(bestDay.date)} led the ${U}`, `${rp$(bestDay.all)} in revenue${bestDay.o ? ` and ${rpN(bestDay.o)} orders from ads` : ''}.`);
+  paidRows.filter(x => x.s > 0 && !x.o).forEach(x => add('ACTION NEEDED', `${x.name}: spend, no orders`, `${rp$(x.s)} spent with no orders credited. Creative and audiences need a fresh look.`));
+  if (allP && dAll < -0.15) add('WATCH', `Revenue down ${Math.round(-dAll * 100)}%`, `${rp$(all)} vs ${rp$(allP)} in the ${nm} before.`);
+  if (roasP && A.s && rpUp(roas, roasP) < -0.15) add('WATCH', `ROAS down to ${rpX(roas)}`, `From ${rpX(roasP)} in the ${nm} before.`);
+  if (cpaP && cpa && rpUp(cpa, cpaP) > 0.15) add('WATCH', 'Orders cost more', `${rp$2(cpa)} per order, up from ${rp$2(cpaP)}.`);
+  paidRows.filter(x => x.o && x.roas < 1).forEach(x => add('WATCH', `${x.name} under 1x`, `${rp$(x.r)} back on ${rp$(x.s)}.`));
+  if (R.email.length && E.r && share < 0.1) add('WATCH', 'Email has room to grow', `${Math.round(share * 100)}% of revenue came from Klaviyo.`);
+  if (Ep.r && rpUp(E.r, Ep.r) > 0.15) add('WIN', `Klaviyo up ${Math.round(rpUp(E.r, Ep.r) * 100)}%`, `${rp$(E.r)} vs ${rp$(Ep.r)}.`);
+  if (Ap.o && rpUp(A.o, Ap.o) > 0.15) add('WIN', `Orders up ${Math.round(rpUp(A.o, Ap.o) * 100)}%`, `${rpN(A.o)} orders from ads vs ${rpN(Ap.o)}.`);
+  if (A.s) add('WATCH', `Spend ${Math.abs(rpUp(A.s, Ap.s)) < 0.03 || !Ap.s ? 'held' : rpUp(A.s, Ap.s) > 0 ? 'up ' + Math.round(rpUp(A.s, Ap.s) * 100) + '%' : 'down ' + Math.round(-rpUp(A.s, Ap.s) * 100) + '%'}`, `${rp$(A.s)} on ads this ${U}${Ap.s ? `, vs ${rp$(Ap.s)}` : ''}.`);
+  paidRows.filter(x => x.s > 0 && x.o).forEach(x => add(x.roasP && x.roas < x.roasP * 0.97 ? 'WATCH' : 'WIN', `${x.name} at ${rpX(x.roas)}`, `${rp$(x.r)} from ${rpN(x.o)} orders on ${rp$(x.s)}${x.roasP ? `, vs ${rpX(x.roasP)} before` : ''}.`));
+  if (E.r && share >= 0.1) add('WIN', `Email and SMS at ${Math.round(share * 100)}%`, `${rp$(E.r)} credited to Klaviyo campaigns and flows.`);
+  if (cpa) add(cpaP && cpa > cpaP * 1.03 ? 'WATCH' : 'WIN', `${rp$2(cpa)} per order`, cpaP ? `vs ${rp$2(cpaP)} in the ${nm} before.` : `${rpN(A.o)} orders on ${rp$(A.s)} of spend.`);
+  if (A.o) add(Ap.o && A.o < Ap.o * 0.97 ? 'WATCH' : 'WIN', `${rpN(A.o)} orders from ads`, Ap.o ? `vs ${rpN(Ap.o)} in the ${nm} before.` : `at ${rp$2(A.o ? A.r / A.o : 0)} an order.`);
+  const next = [], nx = (t, b) => { if (next.length < 5) next.push([t, b]); };
+  if (best && worst && best !== worst && best.roas > worst.roas * 1.2) nx(`Move budget toward ${best.name}`, `${best.name} returned ${rpX(best.roas)} and ${worst.name} ${rpX(worst.roas)}. Shift spend in steps toward ${best.name}, with your approval.`);
+  else if (best && best.roas >= 1 && (!best.roasP || best.roas >= best.roasP * 0.95)) nx(`Scale ${best.name} in steps`, `Returns held at ${rpX(best.roas)} on ${rp$(best.s)}. Raise the budget gradually, with your approval.`);
+  paidRows.filter(x => x.roasP && x.roas < x.roasP * 0.85).slice(0, 1).forEach(x => nx(`Refresh ${x.name} creative`, `Returns moved from ${rpX(x.roasP)} to ${rpX(x.roas)}. New creative and angles to lift them back.`));
+  paidRows.filter(x => x.s > 0 && !x.o).slice(0, 1).forEach(x => nx(`Rework ${x.name} creative and audiences`, `${rp$(x.s)} spent without an order. Test new creative and audiences before adding budget.`));
+  if (cpaP && cpa && rpUp(cpa, cpaP) > 0.15) nx('Bring cost per order back down', `${rp$2(cpa)} per order vs ${rp$2(cpaP)}. Tighten audiences and lean on the ads that convert.`);
+  if (R.email.length) nx(share < 0.15 ? 'Build out email and SMS flows' : 'Keep growing the list', share < 0.15 ? `Klaviyo made ${Math.round(share * 100)}% of revenue. Flows like abandoned cart and browse abandonment catch buyers the ads already found.` : `Klaviyo made ${rp$(E.r)}, ${Math.round(share * 100)}% of revenue. More sign-ups before the next push grow it further.`);
+  if (A.o) nx('Bring back recent shoppers', `${rpN(A.o)} orders came from ads this ${U}. Retarget recent visitors and buyers into the next ${U}.`);
+  if (next.length < 3 && A.s) nx('Keep testing creative', `Fresh creative each ${U} keeps returns from fading as the same people see the ads.`);
+  const after = addD(pd(R.to), 1), nextHead = R.n === 7 ? 'Into next week' : after.getDate() === 1 ? 'Into ' + after.toLocaleDateString('en-US', { month: 'long' }) : 'The month ahead';
+  return { all, allP, roas, roasP, cpa, cpaP, share, best, bestDay, paidRows, cover, sumHead, keyHead, calls, next, nextHead, trend };
+}
+
+/* The slides, in the skill's order. Channels without numbers are left out. */
+function repSlides(R) {
+  const T = repStory(R), A = R.ads.cur, Ap = R.ads.prev, E = R.mail.cur, Ep = R.mail.prev, prevLbl = rpD(R.pfrom) + ' – ' + rpD(R.pto), curLbl = rpD(R.from) + ' – ' + rpD(R.to);
+  const chNames = R.chans.map(k => CHN[k] || k).join(' + '), out = [], add = (body, red, style = '') => out.push([body, !!red, style]);
+  const cName = esc(R.c.name || 'Client');
+  add(`<div style="flex:1"></div><p style="font-size:32px;color:${RP.DARK};text-transform:uppercase;letter-spacing:2px">${cName} · ${esc(chNames)} · ${rpD(R.from)} – ${rpD(R.to, 1)}</p>${R.sample ? `<p style="font-size:28px;color:${RP.DARK};font-weight:600;letter-spacing:1px">SAMPLE NUMBERS, NOT REAL RESULTS</p>` : ''}<h1 style="font-size:200px;font-weight:500;line-height:0.92;letter-spacing:-8px;text-transform:uppercase;color:${RP.DARK}">${esc(T.cover[0])}<br/>${esc(T.cover[1])}</h1>`, true, 'gap:40px');
+
+  // 1 Summary
+  const t4 = [[rp$(T.all), R.paid.length && R.email.length ? 'Revenue, ads + email' : 'Revenue', true, T.allP ? rpChg(T.all, T.allP) + ' vs previous ' + (R.n === 7 ? '7' : '30') + ' days' : '']];
+  if (R.paid.length) t4.push([rp$(A.s), 'Ad spend', false, Ap.s ? rpChg(A.s, Ap.s) + ' vs ' + prevLbl : ''], [rpX(T.roas), 'Return on ad spend', false, `${rp$(A.r)} from ads`]);
+  if (R.email.length) t4.push([rp$(E.r), 'Email + SMS revenue', false, T.all ? Math.round(T.share * 100) + '% of revenue, via Klaviyo' : '']);
+  else if (R.paid.length) t4.push([rpN(A.o), 'Orders from ads', false, A.o ? rp$2(T.cpa) + ' per order' : '']);
+  const p1 = `From ${rpD(R.from)} to ${rpD(R.to)}, ${R.paid.length && R.email.length ? 'ads and email' : R.paid.length ? 'the ads' : 'email and SMS'} brought in ${rp$(T.all)}, ${T.trend(T.all, T.allP)}.${A.s ? ` For every dollar spent on ads, the ads brought back ${rp$2(T.roas)}.` : ''}`;
+  const p2 = [T.best ? `${T.best.name} led the ads with ${rp$(T.best.r)} at ${rpX(T.best.roas)}.` : '', T.bestDay && T.bestDay.all ? `The best day was ${rpD(T.bestDay.date)}, with ${rp$(T.bestDay.all)}.` : '', R.email.length && E.r ? `Email and SMS added ${rp$(E.r)}, ${Math.round(T.share * 100)}% of the total.` : ''].filter(Boolean).join(' ');
+  const bold = [...T.paidRows.filter(x => x.s || x.r).map(x => `${x.name} ${rpN(x.o)} order${x.o === 1 ? '' : 's'} at ${rpX(x.roas)}`), ...(R.email.length ? [`email + SMS ${rp$(E.r)}`] : [])];
+  const pin = R.paid.includes('pinterest') ? ' Pinterest uses 30-day click / engagement / view attribution.' : '';
+  const srcNote = `${R.paid.length ? 'Ad platforms' + (R.email.length ? ' through Windsor.ai, Klaviyo direct' : ' through Windsor.ai') : 'Klaviyo, campaigns and flows'}, ${curLbl} vs ${prevLbl}. Each platform credits itself, so the same order can count twice.${pin}`;
+  add(`${rHead('1.0 — Summary', esc(T.sumHead))}${rTiles(t4)}<div style="display:grid;grid-template-columns:1fr 1fr;gap:64px">${rP(p1)}${rP(p2 || '&#160;')}</div>${bold.length ? rP('<b>' + bold.join(', ').replace(/, ([^,]*)$/, bold.length > 1 ? ', and $1' : ', $1') + '.</b>') : ''}${rNote(srcNote)}`, false, 'gap:40px');
+
+  // 2 Key metrics, 12 rows at most
+  const rows = [], row = (l, a, b, fmt, costly, neutral) => rows.length < 12 && rows.push([[l, ''], [b == null ? '—' : fmt(b), S_], [fmt(a), ''], [rpChg(a, b), rChgSt(a, b, costly, neutral)]]);
+  if (R.paid.length) { row('Ad spend', A.s, Ap.s, rp$2, false, true); row('Revenue from ads', A.r, Ap.r, rp$2); row('Return on ad spend', T.roas, T.roasP, rpX); row('Orders from ads', A.o, Ap.o, rpN); row('Cost per order', T.cpa, T.cpaP, rp$2, true); row('Average order', A.o ? A.r / A.o : 0, Ap.o ? Ap.r / Ap.o : 0, rp$2); }
+  if (R.email.length) { row('Email + SMS revenue', E.r, Ep.r, rp$2); row('Email + SMS orders', E.o, Ep.o, rpN); }
+  if (R.paid.length && R.email.length) row('Total revenue', T.all, T.allP, rp$2);
+  if (R.paid.length > 1) T.paidRows.forEach(x => row(`${x.name} spend`, x.s, x.p.s, rp$2, false, true));
+  add(`${rHead('2.0 — Key metrics', esc(T.keyHead))}${rTbl(['Metric', prevLbl, curLbl, 'Change'], rows, '1.6fr 1fr 1fr 1fr', 21)}`, false, 'gap:24px');
+
+  // 3 Day by day
+  let phases;
+  if (R.n === 7) {
+    const by = [...R.days].sort((a, b) => b.all - a.all), we = R.days.filter(d => [0, 6].includes(pd(d.date).getDay())), wd = R.days.filter(d => ![0, 6].includes(pd(d.date).getDay()));
+    const sum = l => l.reduce((t, d) => ({ all: t.all + d.all, s: t.s + d.s, o: t.o + d.o }), { all: 0, s: 0, o: 0 });
+    const line = (lbl, l) => { const t = sum(l); return `<b>${lbl}:</b> ${rp$(t.all)}${t.o ? ` with ${rpN(t.o)} orders from ads` : ''}${t.s ? ` on ${rp$(t.s)} of spend` : ''}.`; };
+    phases = [line(`Best day, ${pd(by[0].date).toLocaleDateString('en-US', { weekday: 'long' })} ${rpD(by[0].date)}`, [by[0]]), line(`Slowest, ${pd(by[6].date).toLocaleDateString('en-US', { weekday: 'long' })} ${rpD(by[6].date)}`, [by[6]]), we.length ? line('Weekend', we) : '', line(`Weekdays, ${wd.length} days`, wd)].filter(Boolean);
+  } else {
+    const cuts = [0, 7, 14, 22, 30]; phases = cuts.slice(0, 4).map((x, i) => { const l = R.days.slice(x, cuts[i + 1]), t = l.reduce((a, d) => ({ all: a.all + d.all, s: a.s + d.s, o: a.o + d.o, r: a.r + d.r }), { all: 0, s: 0, o: 0, r: 0 });
+      return `<b>${rpD(l[0].date)} – ${rpD(l[l.length - 1].date)}:</b> ${rp$(t.all)}${t.o ? ` from ${rpN(t.o)} ad orders` : ''}${t.s ? ` at ${rpX(t.r / t.s)}` : ''}.`; });
+  }
+  add(`${rHead('3.0 — Day by day', esc(T.bestDay && T.bestDay.all ? rpD(T.bestDay.date) + ' was the high point' : 'Day by day'))}${rChart(R)}<div style="display:grid;grid-template-columns:repeat(${phases.length},1fr);gap:44px">${phases.map(rP).join('')}</div>`, false, 'gap:26px');
+
+  // 4 One slide per ad channel
+  let sec = 4;
+  T.paidRows.filter(x => x.s || x.r || x.o).forEach(x => {
+    const cpo = x.o ? x.s / x.o : 0, cpoP = x.p.o ? x.p.s / x.p.o : 0, aov = x.o ? x.r / x.o : 0, aovP = x.p.o ? x.p.r / x.p.o : 0;
+    const r = [['Spend', x.s, x.p.s, rp$2, false, true], ['Revenue', x.r, x.p.r, rp$2], ['Orders', x.o, x.p.o, rpN], ['Return on ad spend', x.roas, x.roasP, rpX], ['Cost per order', cpo, cpoP, rp$2, true], ['Average order', aov, aovP, rp$2]]
+      .map(([l, a, b, f, c, n]) => [[l, ''], [f(b), S_], [f(a), ''], [rpChg(a, b), rChgSt(a, b, c, n)]]);
+    const head = x.o ? `${x.name} at ${rpX(x.roas)}` : `${x.name}, building`;
+    const note = { meta: 'Meta Ads, default attribution, synced through Windsor.ai.', google: 'Google Ads conversions, synced through Windsor.ai.', pinterest: 'Pinterest Ads, synced through Windsor.ai. 30-day click / engagement / view attribution, which credits more orders than Meta\'s window.' }[x.k] || `${x.name}, synced through Windsor.ai.`;
+    add(`${rHead(`${sec++}.0 — ${esc(x.name)}`, esc(head))}${rTiles([[rp$(x.r), 'Revenue', true, `${rpN(x.o)} orders`], [rpX(x.roas), 'Return on ad spend', false, `${rp$2(x.s)} spend`], [x.o ? rp$2(cpo) : '—', 'Cost per order', false, cpoP ? 'was ' + rp$2(cpoP) : ''], [x.o ? rp$2(aov) : '—', 'Average order', false, curLbl]], 64)}${rTbl(['Metric', prevLbl, curLbl, 'Change'], r, '1.6fr 1fr 1fr 1fr', 21)}${rNote(note)}`, false, 'gap:30px');
+  });
+
+  // Klaviyo
+  if (R.email.length) {
+    const k = R.ch.klaviyo || { d: [] }, rpo = E.o ? E.r / E.o : 0, rpoP = Ep.o ? Ep.r / Ep.o : 0;
+    const bestE = [...R.days].sort((a, b) => b.er - a.er)[0];
+    const r = [['Attributed revenue', E.r, Ep.r, rp$2], ['Orders', E.o, Ep.o, rpN], ['Revenue per order', rpo, rpoP, rp$2]].map(([l, a, b, f]) => [[l, ''], [f(b), S_], [f(a), ''], [rpChg(a, b), rChgSt(a, b)]]);
+    add(`${rHead(`${sec++}.0 — Klaviyo`, esc(T.all && T.share >= 0.2 ? `Email and SMS made ${Math.round(T.share * 100)}%` : `${rp$(E.r)} from email and SMS`))}${rTiles([[rp$(E.r), 'Attributed revenue', true, Ep.r ? rpChg(E.r, Ep.r) + ' vs ' + prevLbl : ''], [rpN(E.o), 'Orders', false, 'credited to campaigns and flows'], [E.o ? rp$2(rpo) : '—', 'Revenue per order', false, rpoP ? 'was ' + rp$2(rpoP) : ''], [T.all ? Math.round(T.share * 100) + '%' : '—', 'Share of revenue', false, bestE && bestE.er ? 'best day ' + rpD(bestE.date) : '']], 64)}${rTbl(['Metric', prevLbl, curLbl, 'Change'], r, '1.6fr 1fr 1fr 1fr', 21)}${rNote('Klaviyo Placed Order, revenue credited to campaigns and flows, synced direct from Klaviyo. Klaviyo\'s attribution window overlaps with the ad platforms.')}`, false, 'gap:30px');
+  }
+
+  // Callouts, 3×2
+  const WW = T.calls.map(([k, t, b]) => `<div style="display:flex;flex-direction:column;gap:10px;border-top:1px solid ${RP.RULE};padding-top:18px"><p style="font-size:19px;color:${k === 'WIN' ? RP.GREEN : k.startsWith('ACTION') ? RP.RED : RP.AMBER};font-weight:600;letter-spacing:1px">${k}</p><p style="font-size:28px;font-weight:600;line-height:1.15">${esc(t)}</p><p style="font-size:21px;color:${RP.SOFT};line-height:1.4">${esc(b)}</p></div>`).join('');
+  if (WW) add(`${rHead(`${sec++}.0 — Callouts`, 'What\'s working, what to watch')}<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:34px 48px">${WW}</div>`, false, 'gap:36px');
+
+  // What's next
+  const RR = T.next.map(([t, b], i) => `<div style="display:flex;gap:32px;border-top:1px solid ${RP.RULE};padding-top:16px"><p style="width:80px;font-size:44px;font-weight:500;color:${RP.RED};line-height:1">${String(i + 1).padStart(2, '0')}</p><div style="flex:1;display:flex;flex-direction:column;gap:6px"><p style="font-size:30px;font-weight:600">${esc(t)}</p><p style="font-size:24px;color:${RP.SOFT};line-height:1.35">${esc(b)}</p></div></div>`).join('');
+  if (RR) add(`${rHead(`${sec++}.0 — What's next`, esc(T.nextHead))}<div style="display:flex;flex-direction:column;gap:14px">${RR}</div>`, false, 'gap:36px');
+
+  // Close
+  const FT = [[rp$(T.all), 'Revenue']]; if (R.paid.length) FT.push([rpX(T.roas), 'Return on ad spend'], [rpN(A.o), 'Orders from ads']); if (R.email.length) FT.push([rp$(E.r), 'Email + SMS revenue']);
+  const fc = FT.slice(0, 4).map(([v, l], i) => `<div style="display:flex;flex-direction:column;gap:12px;border-top:${i ? 1 : 4}px solid ${RP.DARK};padding-top:22px;width:386px"><p style="font-size:68px;font-weight:500;letter-spacing:-2px;line-height:1;color:${RP.DARK}">${v}</p><p style="font-size:24px;color:${RP.DARK};text-transform:uppercase;letter-spacing:1px">${l}</p></div>`).join('');
+  add(`<p style="font-size:24px;color:${RP.DARK};text-transform:uppercase;letter-spacing:2px;font-weight:500">${cName} · ${rpD(R.from)} – ${rpD(R.to, 1)}</p><div style="display:flex;gap:40px">${fc}</div><div style="flex:1"></div><h1 style="font-size:200px;font-weight:500;line-height:0.92;letter-spacing:-8px;text-transform:uppercase;color:${RP.DARK}">Keep<br/>the pace.</h1>`, true, 'gap:28px');
+  return { slides: out, T };
+}
+
+/* One slide as the template's .s/.c/.f frame */
+function repFrame(R, [body, red, st], i) {
+  const bg = red ? RP.RED : RP.DARK, fg = red ? RP.DARK : RP.LIGHT, rc = red ? '#c7271d' : RP.RULE;
+  const y1 = pd(R.from).getFullYear(), y2 = pd(R.to).getFullYear();
+  const foot1 = esc((R.c.name || 'Client').slice(0, 22)) + '<br/>' + (R.paid.length && R.email.length ? 'Paid + Klaviyo' : R.paid.length ? 'Paid media' : 'Klaviyo');
+  const foot2 = rpD(R.from) + ' – ' + rpD(R.to) + '<br/>' + (y1 === y2 ? y2 : y1 + '–' + String(y2).slice(2)) + (R.sample ? ' · sample' : '');
+  const logo = WORDMARK.replace('<svg class="wm"', `<svg style="height:28px;width:auto;display:block;color:${fg}"`);
+  return `<div class="s" style="background:${bg};color:${fg}"><div class="c" style="border-color:${rc};${st}">${body}</div><div class="f" style="border-color:${red ? '#1a1a1a' : RP.RULE};color:${fg}">${logo}<p style="margin-left:72px;width:270px">${foot1}</p><p style="width:270px">${foot2}</p><p style="margin-left:auto">${String(i + 1).padStart(2, '0')}</p></div></div>`;
+}
+const REP_CSS = `*{margin:0;padding:0;box-sizing:border-box}.s{width:1920px;height:1080px;position:relative;overflow:hidden;font-family:"Inter Tight",Inter,system-ui,sans-serif;font-feature-settings:"tnum"}.c{position:absolute;left:128px;right:128px;top:72px;bottom:112px;border-top:1px solid;padding-top:60px;display:flex;flex-direction:column}.f{position:absolute;left:0;right:0;bottom:0;height:112px;border-top:1px solid;display:flex;align-items:center;padding:0 128px;font-size:22px;text-transform:uppercase;line-height:1.2}b{font-weight:600}`;
+
+/* Slide → JPEG: the slide's HTML inside an SVG image, drawn on a canvas. The font goes in as data so the image needs nothing outside itself. */
+let repFont = null;
+async function repFontCss() {
+  if (repFont !== null) return repFont;
+  try { const b = await (await fetch('/fonts/inter-tight-latin.woff2')).blob(); const u = await new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b); });
+    repFont = `@font-face{font-family:"Inter Tight";src:url(${u}) format("woff2");font-weight:400 700}`; } catch (e) { repFont = ''; }
+  return repFont;
+}
+async function repJpeg(html, font) {
+  const host = document.createElement('div'); host.innerHTML = `<style>${font}${REP_CSS}</style>${html}`;
+  const xhtml = new XMLSerializer().serializeToString(host);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080"><foreignObject x="0" y="0" width="1920" height="1080">${xhtml}</foreignObject></svg>`;
+  const img = new Image(); img.decoding = 'sync'; img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  await img.decode(); await new Promise(r => setTimeout(r, 60));
+  const cv = document.createElement('canvas'); cv.width = 1920; cv.height = 1080; const ctx = cv.getContext('2d');
+  ctx.drawImage(img, 0, 0); await new Promise(r => setTimeout(r, 30)); ctx.drawImage(img, 0, 0);
+  const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.92));
+  return new Uint8Array(await blob.arrayBuffer());
+}
+/* A PDF of full-page JPEGs, 1440×810 pt (1920×1080 at 96 dpi). */
+function repPdf(jpegs, title) {
+  const enc = new TextEncoder(), parts = [], offs = []; let len = 0;
+  const put = x => { const b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); len += b.length; };
+  const obj = (n, body) => { offs[n] = len; put(`${n} 0 obj\n`); body(); put('\nendobj\n'); };
+  put('%PDF-1.4\n'); put(new Uint8Array([0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A]));
+  const n = jpegs.length, kids = jpegs.map((_, i) => `${4 + i * 3} 0 R`).join(' ');
+  const pdfStr = s => '(' + String(s).replace(/[^\x20-\x7e]/g, '').replace(/[\\()]/g, m => '\\' + m) + ')';
+  obj(1, () => put('<< /Type /Catalog /Pages 2 0 R >>'));
+  obj(2, () => put(`<< /Type /Pages /Kids [${kids}] /Count ${n} >>`));
+  obj(3, () => put(`<< /Title ${pdfStr(title)} /Producer (Pace HQ) /Creator (Pace HQ client report) >>`));
+  jpegs.forEach((j, i) => {
+    const p = 4 + i * 3, c = p + 1, im = p + 2, cs = 'q 1440 0 0 810 0 0 cm /Im0 Do Q';
+    obj(p, () => put(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1440 810] /Resources << /XObject << /Im0 ${im} 0 R >> >> /Contents ${c} 0 R >>`));
+    obj(c, () => put(`<< /Length ${cs.length} >>\nstream\n${cs}\nendstream`));
+    obj(im, () => { put(`<< /Type /XObject /Subtype /Image /Width 1920 /Height 1080 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${j.length} >>\nstream\n`); put(j); put('\nendstream'); });
+  });
+  const total = 4 + n * 3, x = len;
+  put(`xref\n0 ${total}\n0000000000 65535 f \n` + Array.from({ length: total - 1 }, (_, i) => String(offs[i + 1]).padStart(10, '0') + ' 00000 n \n').join(''));
+  put(`trailer\n<< /Size ${total} /Root 1 0 R /Info 3 0 R >>\nstartxref\n${x}\n%%EOF\n`);
+  return new Blob(parts, { type: 'application/pdf' });
+}
+
+/* For HQ only, never in the deck: goals, pacing and fees. */
+function repInternal(R, T) {
+  const c = R.c, out = [];
+  if (R.sample) out.push('These are sample numbers, not synced ones. Sync Windsor.ai or Klaviyo in Integrations before sending this to the client.');
+  if (c.goalRoas && R.paid.length) out.push(`ROAS goal ${(+c.goalRoas).toFixed(2)}x: this period ran ${rpX(T.roas)}, ${T.roas >= c.goalRoas ? 'on goal' : 'below goal'}.`);
+  const p = can('money') && pacing(R.id); if (p) out.push(`Budget pace for ${p.e.toLocaleDateString('en-US', { month: 'long' })}: ${rp$(p.mtd)} of ${rp$(p.budget)} spent, on track for ${rp$(p.proj)}.`);
+  if (can('money') && c.feePct && p) out.push(`Performance fee month to date, at ${c.feePct}% of ad revenue: ${rp$(p.rev * c.feePct / 100)}.`);
+  return out;
+}
+
+ACT.repOpen = el => {
+  const id = el.dataset.id, c = S.clients[id], m = M(id); if (!c || !m) return;
+  const have = Object.keys(m.ch).filter(k => arr(m.ch[k].r).some(Boolean) || arr(m.ch[k].s).some(Boolean)), list = have.length ? have : Object.keys(m.ch);
+  const lbl = n => rpD(iso(addD(mEnd(m), -n + 1))) + ' – ' + rpD(iso(mEnd(m)));
+  modal(`<h2>Client report</h2><p style="color:var(--muted);font-size:13.5px;margin:-4px 0 14px">A PDF deck in the PACE report style, built from ${esc(c.name)}'s synced numbers against the period before. It downloads when it's ready.</p>
+    <div class="stack" style="gap:14px">
+      <fieldset class="repf"><legend>Period</legend>
+        <label class="check"><input type="radio" name="rep-n" value="7" checked><span><b>Last 7 days</b> <small>${lbl(7)}</small></span></label>
+        <label class="check"><input type="radio" name="rep-n" value="30" ${m.days < 60 ? 'disabled' : ''}><span><b>Last 30 days</b> <small>${lbl(30)}</small></span></label>
+      </fieldset>
+      <fieldset class="repf"><legend>Channels</legend>${list.map(k => `<label class="check"><input type="checkbox" name="rep-ch" value="${esc(k)}" checked><span>${esc(CHN[k] || k)}</span></label>`).join('')}</fieldset>
+      ${m.example || !m.syncedAt ? '<p class="wmsg bad">These are sample numbers. The deck will be marked as sample until real numbers are synced.</p>' : ''}
+      <div id="rep-out" aria-live="polite"></div>
+    </div>
+    <div class="row" style="justify-content:flex-end;margin-top:18px"><button class="pill" data-a="close">Close</button><button class="btn solid" id="rep-go" data-a="repGo" data-id="${id}">Generate PDF</button></div>`);
+};
+ACT.repGo = async el => {
+  if (REPUI.busy) return; const id = el.dataset.id, out = $('#rep-out');
+  const n = +(($('input[name="rep-n"]:checked') || {}).value || 7), chans = $$('input[name="rep-ch"]:checked').map(x => x.value);
+  if (!chans.length) { out.innerHTML = '<p class="wmsg bad">Pick at least one channel.</p>'; return; }
+  const R = repData(id, n, chans); if (!R) { out.innerHTML = '<p class="wmsg bad">Not enough days synced for that period yet.</p>'; return; }
+  REPUI.busy = true; el.disabled = true; el.textContent = 'Building';
+  try {
+    const { slides, T } = repSlides(R), font = await repFontCss(), jpgs = [];
+    for (let i = 0; i < slides.length; i++) { out.innerHTML = `<p class="wmsg">Drawing slide ${i + 1} of ${slides.length}</p>`; jpgs.push(await repJpeg(repFrame(R, slides[i], i), font)); }
+    const safe = s => String(s).replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    const name = `${safe(R.c.name || 'Client')}_${n}-day_Report_${safe(rpD(R.from))}-${safe(rpD(R.to))}_${pd(R.to).getFullYear()}.pdf`;
+    const url = URL.createObjectURL(repPdf(jpgs, `${R.c.name} — ${n}-day report, ${rpD(R.from)} – ${rpD(R.to, 1)}`));
+    const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    const notes = repInternal(R, T);
+    out.innerHTML = `<p class="wmsg" role="status">Downloaded <b>${esc(name)}</b>, ${slides.length} slides. <a href="${url}" download="${esc(name)}">Download again</a></p>${notes.length ? `<div class="card" style="margin-top:10px"><h3 style="font-size:13px">Internal only, not in the deck</h3><ul style="margin:6px 0 0 18px;font-size:13px;color:var(--muted)">${notes.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}`;
+    setTimeout(() => URL.revokeObjectURL(url), 10 * 60e3);
+  } catch (e) { console.error(e); out.innerHTML = '<p class="wmsg bad">The PDF couldn\'t be built in this browser. Try Chrome or Edge.</p>'; }
+  REPUI.busy = false; el.disabled = false; el.textContent = 'Generate again';
+};
