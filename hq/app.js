@@ -312,6 +312,26 @@ function appChrome(here) {
   const mid = meId(), n = !mid ? 0 : killOpen().filter(k => k.who === mid).length + withId('tasks').filter(t => t.status !== 'done' && isDate(t.date) && t.date <= TODAY() && arr(t.who).includes(mid)).length;
   if (n !== appChrome.n) { appChrome.n = n; (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); }
 }
+/* ── Updates: a window left open (the desktop app often is) learns about a new deploy ──
+   Every 5 minutes, and when the window comes back into focus, ask which release the
+   server runs. If it changed: reload quietly while the window is in the background and
+   nothing is half typed, otherwise offer a Reload button. */
+const UPD = { ready: false, last: 0 };
+const updSafe = () => !$('#modal').innerHTML && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && document.activeElement.value);
+async function checkUpdate(force) {
+  if (!window.PACE_V || UPD.ready || (!force && Date.now() - UPD.last < 60e3)) return; UPD.last = Date.now();
+  const r = await fetch('/hq/api/version', { cache: 'no-store' }).then(x => x.ok ? x.json() : null).catch(() => null);
+  if (!r || !r.v || r.v === window.PACE_V) return;
+  UPD.ready = true; navigator.serviceWorker?.getRegistration('/hq').then(g => g && g.update()).catch(() => {});
+  if (document.hidden && updSafe()) return location.reload();
+  if (!$('#upd')) { const b = document.createElement('div'); b.id = 'upd'; b.className = 'upd'; b.setAttribute('role', 'status');
+    b.innerHTML = '<span class="dot"></span><span>Pace HQ has been updated.</span><button type="button" data-a="reloadApp">Reload</button>'; document.body.append(b); }
+}
+ACT.reloadApp = () => location.reload();
+setInterval(() => checkUpdate(), 5 * 60e3);
+addEventListener('focus', () => checkUpdate());
+addEventListener('online', () => checkUpdate(true));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); else if (UPD.ready && updSafe()) setTimeout(() => { if (document.hidden && updSafe()) location.reload(); }, 1500); });
 const go = h => { if (location.hash === h) route(); else location.hash = h; };
 
 /* ── Phones: the sidebar is the "More" sheet, tables read as stacked rows ── */
@@ -370,7 +390,7 @@ ACT.clearExamples = () => isOwner() && confirmBox('Clear the example workspace?'
 const NEED = { newtask: 'tasks', newclient: 'clients', editclient: 'clients', delClient: 'removeClients', newasset: 'assets', newcontact: 'clients', newlink: 'clients',
   delItem: el => el.dataset.k === 'assets' ? 'assets' : 'clients', newreport: 'reports', editreport: 'reports', delReport: 'reports', report: 'perf', aiSummary: 'ai', ask: 'ai',
   newmember: 'owner', editmember: 'owner', delMember: 'owner', newrole: 'owner', editrole: 'owner', delRole: 'owner', approveClaim: 'owner', declineClaim: 'owner', clearExamples: 'owner',
-  brief: 'clients', cnote: 'clients', acct: 'clients', onb: 'clients', intStep: 'integrations', wLoad: 'integrations', wSync: 'integrations', wMap: 'integrations', wField: 'integrations', intNote: 'integrations', intStatus: 'integrations', repOn: 'reports', kill: 'seat', killDone: 'seat', killDel: 'seat', killClear: 'seat', install: '', rolePerm: 'owner', setRole: 'owner', inviteInfo: 'owner', makeLogin: 'owner',
+  brief: 'clients', cnote: 'clients', acct: 'clients', onb: 'clients', intStep: 'integrations', wLoad: 'integrations', wSync: 'integrations', wMap: 'integrations', wField: 'integrations', intNote: 'integrations', intStatus: 'integrations', repOn: 'reports', kill: 'seat', killDone: 'seat', killDel: 'seat', killClear: 'seat', install: '', reloadApp: '', rolePerm: 'owner', setRole: 'owner', inviteInfo: 'owner', makeLogin: 'owner',
   client: 'clients', asset: 'assets', contact: 'clients', link: 'clients', member: 'owner', role: 'owner' };
 const allowed = (key, el) => { let n = NEED[key]; if (typeof n === 'function') n = n(el); return !n || (n === 'owner' ? isOwner() : n === 'seat' ? isOwner() || !!meId() : can(n)); };
 document.addEventListener('click', e => { const el = e.target.closest('[data-a]'); if (!el) return; const fn = ACT[el.dataset.a]; if (fn) { if (el.tagName === 'A' && el.getAttribute('href') === '#') e.preventDefault(); if (!allowed(el.dataset.a, el)) return el.dataset.a === 'newtask' && e.target.closest('.day') ? null : toast(NOPE); fn(el, e); } });

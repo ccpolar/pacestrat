@@ -131,7 +131,7 @@ At 860px and under, the chip in the top bar names the current section and opens 
 
 ## Desktop app
 
-HQ installs as a desktop app (PWA). `/hq/manifest.webmanifest` and `/hq/sw.js` are public routes; icons are in `public/hq-app/`. The service worker caches nothing: it only answers a failed page load with an offline screen, so data is always live. app.js registers it with scope `/hq`, shows **Install desktop app** in the sidebar when Chrome or Edge offers install (`beforeinstallprompt`), sets the window title per page, and puts a badge on the app icon: your open Kill List items plus your assignments due today or late. Updates arrive with each deploy; nothing to reinstall.
+HQ installs as a desktop app (PWA). `/hq/manifest.webmanifest` and `/hq/sw.js` are public routes; icons are in `public/hq-app/`. The service worker caches nothing: it only answers a failed page load with an offline screen, so data is always live. app.js registers it with scope `/hq`, shows **Install desktop app** in the sidebar when Chrome or Edge offers install (`beforeinstallprompt`), sets the window title per page, and puts a badge on the app icon: your open Kill List items plus your assignments due today or late. Updates arrive with each deploy; nothing to reinstall. A window left open finds out too: `hqVersion()` (hq-files.ts) fingerprints index.html, app.js, platform.js and styles.css, the page gets it as `window.PACE_V`, and app.js asks `/hq/api/version` every 5 minutes and on focus. On a new release it reloads quietly if the window is in the background with nothing half typed, otherwise shows a Pace HQ has been updated · Reload bar.
 
 ## Person filter (under the logo)
 

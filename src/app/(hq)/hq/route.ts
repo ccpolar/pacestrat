@@ -1,7 +1,7 @@
 import { headers } from 'next/headers'
 
 import { hqSession, isOwner } from '@/lib/hq'
-import { hqFile, PRIVATE } from '@/lib/hq-files'
+import { hqFile, hqVersion, PRIVATE } from '@/lib/hq-files'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,7 +14,8 @@ export async function GET() {
   const me = { id: String(user.id), email: user.email, name: user.name || '', isOwner: isOwner(user) }
   const file = (await hqFile('index.html'))!
   // JSON inside a <script>: escape "<" so no value can close the tag.
-  const boot = `<script>window.PACE_ME=${JSON.stringify(me).replace(/</g, '\\u003c')}</script>`
+  // PACE_V: the release this page was built from, so an open window can tell when a newer one is deployed.
+  const boot = `<script>window.PACE_ME=${JSON.stringify(me).replace(/</g, '\\u003c')};window.PACE_V=${JSON.stringify(await hqVersion())}</script>`
   const html = file.body.replace('<!--PACE_ME-->', boot)
   return new Response(html, { headers: { 'Content-Type': file.type, ...PRIVATE } })
 }

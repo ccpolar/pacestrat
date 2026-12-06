@@ -24,3 +24,18 @@ export async function hqFile(name: string) {
 }
 
 export const PRIVATE = { 'Cache-Control': 'private, no-cache', 'X-Robots-Tag': 'noindex' }
+
+/* Which release of the HQ app this server is running: a fingerprint of its
+   files. The open app compares it with the one it loaded, so a window left
+   open across a deploy knows to offer a reload. Fixed per deploy, so it's
+   worked out once. */
+let version: Promise<string> | null = null
+export function hqVersion() {
+  version ??= (async () => {
+    const { createHash } = await import('crypto')
+    const h = createHash('sha256')
+    for (const f of ['index.html', 'app.js', 'platform.js', 'styles.css']) h.update((await hqFile(f))!.body)
+    return h.digest('base64url').slice(0, 16)
+  })()
+  return version
+}
