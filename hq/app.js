@@ -286,7 +286,7 @@ function draw() {
   $('#askBtn').hidden = !sample || !can('ai');
   maybeWelcome();
   $$('.nav a[data-r=reports]').forEach(a => { a.hidden = !can('perf'); });
-  drawPages(here);
+  drawPages(here); appChrome(here);
   const mid = meId(), r = mid && roleOf(mid);
   $('#who').dataset.a = meId() ? 'profile' : ''; $('#who').classList.toggle('link', !!meId());
   $('#who').textContent = !ME.known ? '' : ME.owner ? 'You own this page' + (mid ? ' · ' + (tname(mid)) : '') : mid ? `${tname(mid)} · ${r ? r.name : 'No role'}` : 'Not linked to a teammate';
@@ -295,6 +295,22 @@ function route() {
   const h = location.hash.slice(1) || 'overview';
   if (h.startsWith('client-')) { UI.route = 'client'; UI.client = h.slice(7); UI.tab = UI.nextTab || 'performance'; UI.nextTab = null; } else UI.route = VIEWS[h] ? h : 'overview';
   $('.panel').scrollTop = 0; window.scrollTo(0, 0); closeModal(); menu(false); pages(false); render(true);
+}
+/* ── Desktop app: install button, window title, taskbar badge ───────── */
+const STANDALONE = matchMedia('(display-mode: standalone)');
+let installEvt = null;
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/hq/sw.js', { scope: '/hq' }).catch(() => {});
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; render(); });
+addEventListener('appinstalled', () => { installEvt = null; toast('Pace HQ is installed. Open it from your taskbar, dock or Start menu.'); render(); });
+ACT.install = async () => { if (!installEvt) return; const e = installEvt; installEvt = null; e.prompt(); try { await e.userChoice; } catch (x) {} render(); };
+function appChrome(here) {
+  const b = $('#installBtn'); if (b) b.hidden = !installEvt || STANDALONE.matches;
+  const cur = $$('.nav a').find(a => a.dataset.r === here), lab = UI.route === 'client' && S.clients[UI.client] ? S.clients[UI.client].name : cur ? [...cur.childNodes].filter(x => x.nodeType === 3).map(x => x.textContent).join('').trim() : '';
+  document.title = lab && UI.route !== 'overview' ? lab + ' · Pace HQ' : 'Pace HQ';
+  // The app icon shows what's yours to do: your open Kill List items plus your assignments due today or late.
+  if (!navigator.setAppBadge || !UI.loaded) return;
+  const mid = meId(), n = !mid ? 0 : killOpen().filter(k => k.who === mid).length + withId('tasks').filter(t => t.status !== 'done' && isDate(t.date) && t.date <= TODAY() && arr(t.who).includes(mid)).length;
+  if (n !== appChrome.n) { appChrome.n = n; (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); }
 }
 const go = h => { if (location.hash === h) route(); else location.hash = h; };
 
@@ -354,7 +370,7 @@ ACT.clearExamples = () => isOwner() && confirmBox('Clear the example workspace?'
 const NEED = { newtask: 'tasks', newclient: 'clients', editclient: 'clients', delClient: 'removeClients', newasset: 'assets', newcontact: 'clients', newlink: 'clients',
   delItem: el => el.dataset.k === 'assets' ? 'assets' : 'clients', newreport: 'reports', editreport: 'reports', delReport: 'reports', report: 'perf', aiSummary: 'ai', ask: 'ai',
   newmember: 'owner', editmember: 'owner', delMember: 'owner', newrole: 'owner', editrole: 'owner', delRole: 'owner', approveClaim: 'owner', declineClaim: 'owner', clearExamples: 'owner',
-  brief: 'clients', cnote: 'clients', acct: 'clients', onb: 'clients', intStep: 'integrations', wLoad: 'integrations', wSync: 'integrations', wMap: 'integrations', wField: 'integrations', intNote: 'integrations', intStatus: 'integrations', repOn: 'reports', kill: 'seat', killDone: 'seat', killDel: 'seat', killClear: 'seat', rolePerm: 'owner', setRole: 'owner', inviteInfo: 'owner', makeLogin: 'owner',
+  brief: 'clients', cnote: 'clients', acct: 'clients', onb: 'clients', intStep: 'integrations', wLoad: 'integrations', wSync: 'integrations', wMap: 'integrations', wField: 'integrations', intNote: 'integrations', intStatus: 'integrations', repOn: 'reports', kill: 'seat', killDone: 'seat', killDel: 'seat', killClear: 'seat', install: '', rolePerm: 'owner', setRole: 'owner', inviteInfo: 'owner', makeLogin: 'owner',
   client: 'clients', asset: 'assets', contact: 'clients', link: 'clients', member: 'owner', role: 'owner' };
 const allowed = (key, el) => { let n = NEED[key]; if (typeof n === 'function') n = n(el); return !n || (n === 'owner' ? isOwner() : n === 'seat' ? isOwner() || !!meId() : can(n)); };
 document.addEventListener('click', e => { const el = e.target.closest('[data-a]'); if (!el) return; const fn = ACT[el.dataset.a]; if (fn) { if (el.tagName === 'A' && el.getAttribute('href') === '#') e.preventDefault(); if (!allowed(el.dataset.a, el)) return el.dataset.a === 'newtask' && e.target.closest('.day') ? null : toast(NOPE); fn(el, e); } });
