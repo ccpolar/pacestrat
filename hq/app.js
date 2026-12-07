@@ -1407,11 +1407,19 @@ ACT.wSync = async () => {
         Object.entries(old.ch || {}).forEach(([k, v]) => { if (WCH[k]) return; const sh = a => Array.from({ length: WDAYS }, (_, i) => +arr(a)[i + off] || 0); keep[k] = { s: sh(v.s), r: sh(v.r), o: sh(v.o) }; }); }
       await persist('metrics', cid, { start: from, days: WDAYS, ch: { ...keep, ...chans }, syncedAt: now, source: { ...(old && !old.example ? old.source || {} : {}), ...Object.fromEntries(Object.keys(chans).map(k => [k, 'windsor'])) } }, true);
     }
-    await intEdit('windsor', d => { d.lastSync = now; d.lastResult = { ok: true, clients: Object.keys(per).length, rows: rowsIn, notes: notes.slice(0, 6) }; });
+    let tz = ''; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
+    await intEdit('windsor', d => { if (tz) d.tz = tz; d.lastSync = now; d.lastResult = { ok: true, clients: Object.keys(per).length, rows: rowsIn, notes: notes.slice(0, 6) }; });
     WUI.msg = `Synced ${Object.keys(per).length} client${Object.keys(per).length === 1 ? '' : 's'}, ${fD(from)} to ${fD(to)}.`;
   } catch (e) { WUI.err = werr(e); WUI.msg = ''; await intEdit('windsor', d => { d.lastResult = { ok: false, error: WUI.err, at: new Date().toISOString() }; }, true); }
   WUI.busy = ''; render(true);
 };
+
+/* What the hourly server sync (src/lib/hq-windsor-sync.ts) last reported, when it needs a word */
+const wAutoNote = w => { const a = w.lastAuto; if (!a || !a.at) return '';
+  if (a.error) return `<p class="wmsg bad">The hourly sync failed ${esc(ago(a.at))}: ${esc(a.error)}. It tries again next hour.</p>`;
+  if (arr(a.errors).length) return `<p class="wmsg bad">Hourly sync ${esc(ago(a.at))}: ${esc(arr(a.errors).join('. '))}.</p>`;
+  if (arr(a.waiting).length) return `<p class="wmsg">Hourly sync ${esc(ago(a.at))}: Windsor.ai was still preparing ${esc(arr(a.waiting).join(' and '))}, so those numbers update next hour.</p>`;
+  return ''; };
 
 /* The Windsor panel on Integrations */
 function windsorCard() {
@@ -1428,9 +1436,9 @@ function windsorCard() {
       <li><b>Connect the ad accounts in Windsor.</b> Sign in at <a href="https://onboard.windsor.ai/" target="_blank" rel="noopener">windsor.ai ↗</a> and add Meta Ads, Google Ads and Pinterest Ads. Tick every client account Pace manages.</li>
       <li><b>Connect Windsor.ai to Pace HQ.</b> ${live ? 'Done: the API key is set on the server.' : 'Copy the API key from windsor.ai and add it to the site’s environment on Netlify as <code>WINDSOR_API_KEY</code>, then redeploy.'}</li>
       <li><b>Load accounts</b> and match each one to a client below.</li>
-      <li><b>Sync.</b> Pulls the last ${WDAYS} days, by day, and replaces the sample numbers for every matched client.</li>
+      <li><b>Sync.</b> Pulls the last ${WDAYS} days, by day, and replaces the sample numbers for every matched client. It then runs by itself every hour; Sync now is there when you want it sooner.</li>
     </ol>
-    ${live ? `<div class="row"><button class="pill" data-a="wLoad" ${WUI.busy ? 'disabled' : ''}>${WUI.busy === 'load' ? 'Loading accounts' : has ? 'Reload accounts' : 'Load accounts'}</button><button class="btn solid" data-a="wSync" ${WUI.busy || !mapped ? 'disabled' : ''}>${WUI.busy === 'sync' ? 'Syncing' : 'Sync now'}</button><span style="color:var(--muted);font-size:12.5px">${mapped} account${mapped === 1 ? '' : 's'} matched${w.lastSync ? ' · last sync ' + esc(fD(w.lastSync.slice(0, 10))) + ', ' + ago(w.lastSync) : ''}</span></div>`
+    ${live ? `<div class="row"><button class="pill" data-a="wLoad" ${WUI.busy ? 'disabled' : ''}>${WUI.busy === 'load' ? 'Loading accounts' : has ? 'Reload accounts' : 'Load accounts'}</button><button class="btn solid" data-a="wSync" ${WUI.busy || !mapped ? 'disabled' : ''}>${WUI.busy === 'sync' ? 'Syncing' : 'Sync now'}</button><span style="color:var(--muted);font-size:12.5px">${mapped} account${mapped === 1 ? '' : 's'} matched${w.lastSync ? ' · last sync ' + esc(fD(w.lastSync.slice(0, 10))) + ', ' + ago(w.lastSync) : ''}${mapped ? ' · syncs automatically every hour' : ''}</span></div>${wAutoNote(w)}`
       : `<p class="fact">Windsor.ai isn't connected to Pace HQ yet, so accounts can't load or sync from here. Synced numbers still show for everyone once it is.</p>`}
     ${WUI.msg ? `<p class="wmsg" role="status">${esc(WUI.msg)}</p>` : ''}${WUI.err ? `<p class="wmsg bad" role="alert">${esc(WUI.err)}</p>` : ''}
     ${!WUI.err && lr && lr.ok && arr(lr.notes).length ? `<p class="wmsg">${esc(arr(lr.notes).join('. '))}.</p>` : ''}${!WUI.err && lr && !lr.ok ? `<p class="wmsg bad">Last sync failed: ${esc(lr.error || '')}</p>` : ''}
