@@ -324,7 +324,12 @@ function draw() {
   $('#who').dataset.a = meId() ? 'profile' : ''; $('#who').classList.toggle('link', !!meId());
   $('#who').textContent = !ME.known ? '' : ME.owner ? 'You own this page' + (mid ? ' · ' + (tname(mid)) : '') : mid ? `${tname(mid)} · ${r ? r.name : 'No role'}` : 'Not linked to a teammate';
 }
+// Google Calendar panel state (gcalCard); here because route() reads it at boot.
+const GUI = { state: '', configured: false, connected: false, email: '', canRun: false, busy: '', msg: '', err: '', back: '' };
 function route() {
+  // Back from Google's sign-in: #integrations?gcal=<outcome>
+  const gq = /^#integrations\?gcal=(\w+)/.exec(location.hash);
+  if (gq) { GUI.back = gq[1]; history.replaceState(null, '', location.pathname + '#integrations'); }
   const h = location.hash.slice(1) || 'overview';
   if (h.startsWith('client-')) { UI.route = 'client'; UI.client = h.slice(7); UI.tab = UI.nextTab || 'performance'; UI.nextTab = null; } else UI.route = VIEWS[h] ? h : 'overview';
   $('.panel').scrollTop = 0; window.scrollTo(0, 0); closeModal(); menu(false); pages(false); render(true);
@@ -1007,6 +1012,7 @@ VIEWS.integrations = () => {
   return sec('Integrations', '07') + `<div class="head"><div><h1>Ads through Windsor, email direct. <span class="dim">Everything else by hand.</span></h1><p class="sublead">Meta, Google Ads and Pinterest numbers sync through Windsor.ai. Klaviyo connects with each client's own API key. The rest connect one at a time with their own checklists.</p></div></div>
   ${windsorCard()}
   ${klaviyoCard()}
+  ${gcalCard()}
   <div class="grid g3" style="margin-top:12px">${INTS.filter(it => VIA_W[it.id]).map(card).join('')}</div>
   ${sec('Connected by hand', '', `<span>${ok} of ${manual.length} cleared</span>`, 'sub')}
   <div class="grid g3">${manual.map(card).join('')}</div>`;
@@ -1517,6 +1523,71 @@ ACT.kSync = async () => {
   KUI.err = bad ? `${bad} client${bad === 1 ? '' : 's'} didn’t sync. See the table.` : '';
   KUI.busy = ''; render(true);
 };
+
+/* ── Google Calendar: every calendar item copied to a "Pace HQ" Google calendar ──
+   The server does the work (src/lib/hq-gcal.ts): Connect goes to Google's sign-in
+   through /hq/api/gcal/connect; saved items are pushed right after each save and
+   hourly. This panel shows the state and offers Sync now and Disconnect. */
+const GBACK = {
+  ok: ['Google Calendar is connected. Your calendar items are being copied to the Pace HQ calendar.', ''],
+  cancelled: ['', 'Google Calendar wasn’t connected: the Google sign-in was cancelled.'],
+  expired: ['', 'That Google sign-in took too long or came from another window. Click Connect again.'],
+  norefresh: ['', 'Google didn’t grant offline access. Remove Pace HQ at myaccount.google.com/permissions, then click Connect again.'],
+  failed: ['', 'Google Calendar couldn’t be connected. Try again; if it keeps failing, check GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET on Netlify and the redirect address in Google Cloud.'],
+  setup: ['', 'Google Calendar isn’t set up on the server yet. Follow steps 1 and 2 below first.'],
+  role: ['', 'Your role can’t manage integrations. Ask whoever runs Pace HQ.'],
+};
+async function gapi(body) {
+  const res = await fetch('/hq/api/gcal', { method: body ? 'POST' : 'GET', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  if (res.status === 401) { location.href = '/hq/login'; throw { code: 'unauthenticated' }; }
+  const b = await res.json().catch(() => ({}));
+  if (!res.ok) throw { code: b.code || 'unavailable', message: b.message || '' };
+  return b;
+}
+function gLoad(force) {
+  if (GUI.state && !force) return; GUI.state = 'loading';
+  gapi().then(b => { Object.assign(GUI, { configured: !!b.configured, connected: !!b.connected, email: b.email || '', canRun: !!b.canRun, state: 'ready' });
+    if (GUI.back) { const [m, e] = GBACK[GUI.back] || GBACK.failed; GUI.msg = m; GUI.err = e; const ok = GUI.back === 'ok'; GUI.back = ''; if (ok) ACT.gSync(); } })
+    .catch(() => { GUI.state = 'failed'; }).finally(() => { if (location.hash === '#integrations') render(true); });
+}
+ACT.gSync = async () => {
+  if (GUI.busy) return; GUI.busy = 'sync'; GUI.err = ''; render(true);
+  try {
+    let left = 1, pushed = 0, removed = 0;
+    for (let i = 0; i < 8 && left; i++) { const b = await gapi({ action: 'sync' }); if (b.skipped) break; left = b.left || 0; pushed += b.pushed || 0; removed += b.removed || 0; if (arr(b.errors).length) throw { message: b.errors[0] }; GUI.msg = left ? `Copied ${pushed} so far, ${left} to go` : ''; render(true); }
+    GUI.msg = pushed || removed ? `Google Calendar is up to date: ${pushed} item${pushed === 1 ? '' : 's'} copied${removed ? ', ' + removed + ' removed' : ''}.` : GUI.msg || 'Google Calendar was already up to date.';
+  } catch (e) { GUI.err = e && e.message ? e.message : 'Couldn’t reach Google Calendar. Try again in a minute.'; }
+  GUI.busy = ''; render(true);
+};
+ACT.gDisconnect = async () => {
+  if (GUI.busy || !confirm('Disconnect Google Calendar? New calendar items stop copying. The Pace HQ calendar and the events already in it stay in Google until you delete them there.')) return;
+  GUI.busy = 'off'; GUI.err = ''; render(true);
+  try { await gapi({ action: 'disconnect' }); GUI.connected = false; GUI.email = ''; GUI.msg = 'Google Calendar is disconnected.'; } catch (e) { GUI.err = e && e.message ? e.message : 'Couldn’t disconnect. Try again.'; }
+  GUI.busy = ''; render(true);
+};
+function gcalCard() {
+  gLoad();
+  const d = S.integrations.gcal || {}, lr = d.lastResult, on = GUI.connected;
+  const st = on ? (lr && !lr.ok ? ['Needs a look', 'warn'] : ['Connected', 'good']) : GUI.configured ? ['Ready to connect', 'warn'] : ['Not connected', 'mute'];
+  const redirect = location.origin + '/hq/api/gcal/callback';
+  return `<div class="card wcard" style="margin-top:12px">
+    <div class="int"><div class="top"><span class="mono" style="background:#4285F4;color:#fff">G</span><span style="flex:1"><b>Google Calendar</b><small>Every calendar item, on a Pace HQ Google calendar, with the people assigned invited</small></span><span class="st ${st[1]}">${st[0]}</span></div></div>
+    <ol class="wsteps">
+      <li><b>Make a Google sign-in for Pace HQ.</b> In <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">Google Cloud ↗</a>: turn on the Google Calendar API, set up the consent screen, then create an OAuth client (Web application) with this redirect address: <code>${esc(redirect)}</code></li>
+      <li><b>Add it to the site.</b> ${GUI.configured ? 'Done: the client ID and secret are set on the server.' : 'Put the client ID and secret on Netlify as <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code>, then redeploy.'}</li>
+      <li><b>Connect.</b> Sign in with the Google account that should own the calendar. Pace HQ makes a calendar called “Pace HQ” and can only touch that one.</li>
+      <li><b>That’s it.</b> Items copy over as they’re saved, and every hour as a backstop. Assigned people are added as guests, so items show on their own calendars. Change items in Pace HQ, not in Google: edits made in Google get replaced.</li>
+    </ol>
+    ${GUI.state === 'failed' ? '<p class="wmsg bad">Couldn’t check Google Calendar. Reload the page to try again.</p>'
+      : GUI.state !== 'ready' ? '<p class="wmsg">Checking Google Calendar</p>'
+      : !GUI.canRun ? `<p class="fact">${on ? 'Connected' + (GUI.email ? ' to ' + esc(GUI.email) : '') + '. Calendar items copy to Google automatically.' : 'Your role can’t manage integrations, so Google Calendar can’t be connected from here.'}</p>`
+      : on ? `<div class="row"><button class="btn solid" data-a="gSync" ${GUI.busy ? 'disabled' : ''}>${GUI.busy === 'sync' ? 'Syncing' : 'Sync now'}</button><a class="pill" href="/hq/api/gcal/connect">Reconnect</a><button class="pill bare" data-a="gDisconnect" ${GUI.busy ? 'disabled' : ''}>${GUI.busy === 'off' ? 'Disconnecting' : 'Disconnect'}</button><span style="color:var(--muted);font-size:12.5px">${GUI.email ? esc(GUI.email) : 'Connected'}${lr && lr.items != null ? ' · ' + lr.items + ' item' + (lr.items === 1 ? '' : 's') + ' on the calendar' : ''}${d.lastSync ? ' · last sync ' + ago(d.lastSync) : ''}</span></div>`
+      : GUI.configured ? '<div class="row"><a class="btn solid" href="/hq/api/gcal/connect">Connect Google Calendar</a></div>'
+      : '<p class="fact">Google Calendar isn’t set up on the server yet. Steps 1 and 2 first.</p>'}
+    ${GUI.msg ? `<p class="wmsg" role="status">${esc(GUI.msg)}</p>` : ''}${GUI.err ? `<p class="wmsg bad" role="alert">${esc(GUI.err)}</p>` : ''}
+    ${on && !GUI.err && lr && !lr.ok && lr.error ? `<p class="wmsg bad">Last sync: ${esc(lr.error)}</p>` : ''}
+  </div>`;
+}
 
 /* The Klaviyo panel on Integrations */
 function klaviyoCard() {

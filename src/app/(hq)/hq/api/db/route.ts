@@ -1,6 +1,7 @@
 import { headers } from 'next/headers'
 
 import { canWrite, hqSession, isOwner, json, loadDocs, parsePath, readable, revOf, writeDoc } from '@/lib/hq'
+import { syncSoon } from '@/lib/hq-gcal'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,6 +29,7 @@ export async function PUT(req: Request) {
   const docs = await loadDocs(payload)
   if (!canWrite(user, docs, body.path, body.data)) return json({ code: 'invalid_argument', message: 'Not allowed' }, 403)
   await writeDoc(payload, docs, body.path, body.data)
+  syncSoon(payload, [body.path], new URL(req.url).origin)
   return json({ ok: true })
 }
 
@@ -40,6 +42,7 @@ export async function DELETE(req: Request) {
   const docs = await loadDocs(payload)
   if (!canWrite(user, docs, path!, null)) return json({ code: 'invalid_argument', message: 'Not allowed' }, 403)
   await writeDoc(payload, docs, path!, null)
+  syncSoon(payload, [path!], new URL(req.url).origin)
   return json({ ok: true })
 }
 
@@ -56,5 +59,6 @@ export async function POST(req: Request) {
     for (const path of docs.keys()) if (!(path in body.docs)) await writeDoc(payload, docs, path, null)
   }
   for (const [path, data] of entries) await writeDoc(payload, docs, path, data)
+  syncSoon(payload, [...docs.keys(), ...entries.map(([p]) => p)], new URL(req.url).origin)
   return json({ ok: true, count: entries.length })
 }
