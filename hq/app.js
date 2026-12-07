@@ -139,7 +139,7 @@ const range = (m, n) => fD(iso(addD(mEnd(m), -n + 1))) + ' to ' + fD(iso(mEnd(m)
 const RANGES = { '7': 'Last 7 days', '14': 'Last 14 days', '30': 'Last 30 days', '90': 'Last 90 days', mtd: 'Month to date', lm: 'Last month', custom: 'Custom range' };
 try { UI.rng = JSON.parse(localStorage.getItem('pacehq.range') || '{}') || {}; } catch (e) { UI.rng = {}; }
 function period(scope) {
-  const r = UI.rng[scope] || {}, k = RANGES[r.k] ? r.k : '30', t = pd(TODAY()), y = addD(t, -1);
+  const r = UI.rng[scope] || {}, k = RANGES[r.k] ? r.k : scope === 'ovt' ? 'mtd' : '30', t = pd(TODAY()), y = addD(t, -1);
   let from, to = y, pfrom, pto;
   if (k === 'mtd') from = new Date(y.getFullYear(), y.getMonth(), 1);
   else if (k === 'lm') { from = new Date(t.getFullYear(), t.getMonth() - 1, 1); to = new Date(t.getFullYear(), t.getMonth(), 0); pfrom = new Date(t.getFullYear(), t.getMonth() - 2, 1); pto = addD(from, -1); }
@@ -461,7 +461,7 @@ VIEWS.overview = () => {
   const now = new Date(), t = TODAY(), open = taskList().filter(x => x.status !== 'done'), P = can('perf'), $$m = can('money');
   if (!Object.keys(S.clients).length && !open.length) return sec('Overview', '01') + `<div class="head"><div><h1>The table is open. <span class="dim">Seat your first client.</span></h1><p class="sublead">Add a client to give it a hub for assets, info and links, then put the team on the calendar.</p></div><div class="row">${can('clients') ? '<button class="btn plus" data-a="newclient">New client</button>' : ''}${isOwner() ? '<button class="btn plus" data-a="newmember">Add teammate</button>' : ''}</div></div>`;
   const due = open.filter(x => x.date === t), late = open.filter(isLate), wkEnd = iso(addD(monday(now), 6)), week = open.filter(x => x.date > t && x.date <= wkEnd);
-  const gate = { Pacing: $$m, ROAS: P, Goal: P, Setup: can('clients'), Report: P }, al = alerts().filter(a => gate[a.tag] !== false), PR = period('ov'), Y1 = addD(pd(t), -1), MTD0 = iso(new Date(Y1.getFullYear(), Y1.getMonth(), 1)), MTD1 = iso(Y1), ru = P ? rollupP(PR) : null;
+  const gate = { Pacing: $$m, ROAS: P, Goal: P, Setup: can('clients'), Report: P }, al = alerts().filter(a => gate[a.tag] !== false), PR = period('ov'), TR = period('ovt'), ru = P ? rollupP(PR) : null;
   const off = $$m ? clientList().filter(c => { const p = pacing(c.id); return p && p.off; }).length : 0;
   const bits = [`${due.length} due today`]; if (late.length) bits.push(`${late.length} overdue`); if ($$m) bits.push(off ? `${off} account${off > 1 ? 's' : ''} off pace` : 'every account on pace');
   const tile = (label, val, d, sp) => `<div class="card kpi"><h3>${label}</h3><div class="v num">${val}</div><div class="foot"><span>${d} vs ${PR.vs}</span>${sp}</div></div>`;
@@ -471,20 +471,21 @@ VIEWS.overview = () => {
   const load = teamList().map(m => { const n = wkN[m.id]; return `<div class="li">${av(m.id)}<span class="t"><b>${esc(m.name)}</b><small>${esc(m.role || '')}</small></span><span style="width:34%"><div class="bar"><i style="width:${n / top * 100}%"></i></div></span><span class="num" style="width:28px;text-align:right">${n}</span></div>`; }).join('');
   const mid = meId(), myOpen = mid ? open.filter(x => arr(x.who).includes(mid)) : [];
   const rows = clientList().map(c => {
-    const k = P && kpP(c.id, PR), mm = $$m && M(c.id), mtd = mm ? sumRange(mm, mIdx(mm, MTD0), mIdx(mm, MTD1)).s : null, nx = open.find(x => x.client === c.id && x.date >= t), g = k && c.goalRoas ? k.cur.roas >= c.goalRoas : null, st = CSTAT[c.status] || CSTAT.active;
+    const k = (P || $$m) && kpP(c.id, TR), nx = open.find(x => x.client === c.id && x.date >= t), g = k && c.goalRoas ? k.cur.roas >= c.goalRoas : null, st = CSTAT[c.status] || CSTAT.active;
     return `<tr class="go" data-a="go" data-h="#client-${c.id}"><td><b>${esc(c.name)}</b><br><small style="color:var(--muted)">${esc(c.industry || '')}</small></td><td>${av(c.lead)}</td>`
-      + (P ? `<td class="r num">${k ? s$(k.cur.s) : '–'}</td><td class="r num">${k ? s$(k.cur.r) : '–'}</td><td class="r num">${k ? k.cur.roas.toFixed(2) : '–'}</td><td>${g === null ? `<span class="st ${st[1]}">${st[0]}</span>` : `<span class="st ${g ? 'good' : 'crit'}">${g ? 'On goal' : 'Below'} ${(+c.goalRoas).toFixed(1)}</span>`}</td>` : `<td><span class="st ${st[1]}">${st[0]}</span></td>`)
-      + ($$m ? `<td class="r num">${mtd === null ? '<small style="color:var(--muted)">No data</small>' : money(mtd)}</td>` : '')
+      + (P || $$m ? `<td class="r num">${k ? s$(k.cur.s) : '–'}</td>` : '')
+      + (P ? `<td class="r num">${k ? s$(k.cur.r) : '–'}</td><td class="r num">${k ? k.cur.roas.toFixed(2) : '–'}</td><td>${g === null ? `<span class="st ${st[1]}">${st[0]}</span>` : `<span class="st ${g ? 'good' : 'crit'}">${g ? 'On goal' : 'Below'} ${(+c.goalRoas).toFixed(1)}</span>`}</td>` : `<td><span class="st ${st[1]}">${st[0]}</span></td>`)
       + `<td>${nx ? `<b>${esc(nx.title)}</b><br><small style="color:var(--muted)">${rel(nx.date)}</small>` : '<small style="color:var(--muted)">Nothing scheduled</small>'}</td></tr>`;
   }).join('');
-  const heads = '<th>Client</th><th>Lead</th>' + (P ? '<th class="r">Spend</th><th class="r">Revenue</th><th class="r">ROAS</th><th>Goal</th>' : '<th>Status</th>') + ($$m ? '<th class="r">Ad spend, month to date</th>' : '') + '<th>Next up</th>';
+  const heads = '<th>Client</th><th>Lead</th>' + (P || $$m ? '<th class="r">Ad spend</th>' : '') + (P ? '<th class="r">Revenue</th><th class="r">ROAS</th><th>Goal</th>' : '<th>Status</th>') + '<th>Next up</th>';
   return sec('Overview', '01', ru ? dataTag(clientList().map(c => c.id).filter(id => S.metrics[id])) : '') + `<div class="head"><div><h1>${now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}. <span class="dim">${bits.join(', ')}.</span></h1></div><div class="row">${P ? rangeBar(PR) : ''}${can('tasks') ? '<button class="btn plus" data-a="newtask">New assignment</button>' : ''}</div></div>
   ${ru ? gapNote(clientList().map(c => c.id), PR) : ''}${kpis}
   <div class="grid g21"><div class="card">${mid && !can('tasks') ? `<h3>On your plate <span>${myOpen.length}</span></h3><div class="list" style="margin-bottom:22px">${myOpen.slice(0, 6).map(x => taskRow(x)).join('') || '<div class="empty">Nothing assigned to you.</div>'}</div>` : ''}<h3>Today <span>${due.length + late.length}</span></h3><div class="list">${[...late, ...due].map(x => taskRow(x)).join('') || '<div class="empty">Nothing due today.</div>'}</div>
     ${week.length ? `<h3 style="margin-top:22px">Rest of this week <span>${week.length}</span></h3><div class="list">${week.slice(0, 7).map(x => taskRow(x)).join('')}</div>${week.length > 7 ? `<a class="pill sm" style="margin-top:10px" href="#calendar">${week.length - 7} more on the calendar</a>` : ''}` : ''}</div>
   <div class="stack"><div class="card dark"><h3>Needs attention <span>${al.length}</span></h3>${al.slice(0, 7).map(a => `<button class="alert" data-a="go" data-h="${a.href}"><i class="${a.lvl}">${a.tag}</i><span>${esc(a.title)}<small>${esc(a.sub)}</small></span></button>`).join('') || '<p style="color:var(--grey)">All clear. Nothing needs attention.</p>'}</div>
     <div class="card"><h3>This week by person <span>open assignments</span></h3><div class="list">${load || '<div class="empty">Add teammates to see who has room.</div>'}</div></div></div></div>
-  ${sec('Clients', '02', ru ? `<span>${range(clientList().map(c => S.metrics[c.id]).find(m => m && m.start) || { start: t, days: 1 }, 30)}</span>` : '', 'sub')}
+  ${sec('Clients', '02', '', 'sub')}
+  ${P || $$m ? `<div class="row" style="justify-content:space-between;margin-bottom:10px"><span class="row">${rangeBar(TR)}</span><small style="color:var(--muted)">${P ? 'Ad spend, revenue and ROAS' : 'Ad spend'} for this range</small></div>${gapNote(clientList().map(c => c.id), TR)}` : ''}
   <div class="card tw"><table><thead><tr>${heads}</tr></thead><tbody>${rows}</tbody></table></div>`;
 };
 
