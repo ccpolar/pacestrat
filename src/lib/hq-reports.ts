@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from 'crypto'
 import type { Payload } from 'payload'
 
 import { loadDocs, writeDoc } from './hq'
@@ -65,38 +66,56 @@ export function periodLabel(from: string, to: string) {
 const normId = (v: unknown) => String(v ?? '').toLowerCase().replace(/^act_/, '').replace(/[^a-z0-9]/g, '')
 const list = (v: unknown) => String(v || '').split(',').map(x => x.trim()).filter(Boolean)
 
-/** Totals from the synced daily numbers, if they cover the whole period. */
-function stored(docs: Docs, cid: string, ch: string, from: string, to: string): Tot | null {
+type Series = { s: number[]; r: number[]; o: number[] }
+const zeros = (n: number): Series => ({ s: Array(n).fill(0), r: Array(n).fill(0), o: Array(n).fill(0) })
+const sumSeries = (v: Series, x: number, y: number): Tot => { const t = { s: 0, r: 0, o: 0 }; for (let i = x; i <= y; i++) { t.s += v.s[i] || 0; t.r += v.r[i] || 0; t.o += v.o[i] || 0 } return t }
+
+/** The synced daily numbers for from..to, if they cover all of it. */
+function stored(docs: Docs, cid: string, ch: string, from: string, to: string): Series | null {
   const m = docs.get('metrics/' + cid)?.data as { start?: string; days?: number; ch?: Record<string, { s?: number[]; r?: number[]; o?: number[] }>; example?: boolean } | undefined
   if (!m || m.example || !isDate(m.start) || !m.days || !m.ch?.[ch]) return null
   const a = dayCount(m.start, from) - 1, b = dayCount(m.start, to) - 1
   if (a < 0 || b >= m.days) return null
-  const v = m.ch[ch], t = { s: 0, r: 0, o: 0 }
-  for (let i = a; i <= b; i++) { t.s += +(v.s?.[i] || 0); t.r += +(v.r?.[i] || 0); t.o += +(v.o?.[i] || 0) }
-  return t
+  const v = m.ch[ch], n = b - a + 1, at = (l: number[] | undefined, j: number) => +(l?.[a + j] || 0)
+  return { s: Array.from({ length: n }, (_, j) => at(v.s, j)), r: Array.from({ length: n }, (_, j) => at(v.r, j)), o: Array.from({ length: n }, (_, j) => at(v.o, j)) }
 }
 
-async function fromWindsor(docs: Docs, con: Con, account: string, from: string, to: string): Promise<Tot> {
+async function fromWindsor(docs: Docs, con: Con, account: string, from: string, to: string): Promise<Series> {
   const f = ((docs.get('integrations/windsor')?.data as { fields?: Record<string, { o?: string; r?: string }> } | undefined)?.fields || {})[con] || {}
-  const os = list(f.o), rs = list(f.r), t = { s: 0, r: 0, o: 0 }
+  const os = list(f.o), rs = list(f.r), n = dayCount(from, to), t = zeros(n)
   for (let g = 0; g < Math.max(1, os.length, rs.length); g++) {
     const fields = ['date', 'account_id', ...(g ? [] : ['spend']), os[g], rs[g]].filter(Boolean) as string[]
     if (fields.length <= 2) continue
     const rows = await windsorData(con, { fields: fields.join(','), select_accounts: account, date_from: from, date_to: to })
     for (const r of rows) {
       if (normId(r.account_id) !== normId(account)) continue
-      if (!g) t.s += +(r.spend as number) || 0
-      if (os[g]) t.o += +(r[os[g]] as number) || 0
-      if (rs[g]) t.r += +(r[rs[g]] as number) || 0
+      const d = String(r.date || '').slice(0, 10), i = isDate(d) ? dayCount(from, d) - 1 : -1
+      if (i < 0 || i >= n) continue
+      if (!g) t.s[i] += +(r.spend as number) || 0
+      if (os[g]) t.o[i] += +(r[os[g]] as number) || 0
+      if (rs[g]) t.r[i] += +(r[rs[g]] as number) || 0
     }
   }
   return t
 }
 
-/** Per channel totals for one client over from..to. Fresh from the platforms; synced numbers if a platform fails. */
-export async function numbersFor(payload: Payload, docs: Docs, cid: string, from: string, to: string, tz: string) {
+/** Klaviyo by day, in stretches of a year at most (its limit). Null when the client has no key. */
+async function klaviyoSeries(payload: Payload, cid: string, from: string, to: string, tz: string): Promise<Series | null> {
+  const out = zeros(dayCount(from, to))
+  for (let a = from; a <= to;) {
+    const b = add(a, 364) < to ? add(a, 364) : to, k = await klaviyoFor(payload, cid, a, b, tz)
+    if (!k) return null
+    const off = dayCount(from, a) - 1
+    k.r.forEach((v, j) => { out.r[off + j] += +v || 0 }); k.o.forEach((v, j) => { out.o[off + j] += +v || 0 })
+    a = add(b, 1)
+  }
+  return out
+}
+
+/** Daily numbers per channel for one client over from..to. Fresh from the platforms; synced numbers if a platform fails. */
+export async function seriesFor(payload: Payload, docs: Docs, cid: string, from: string, to: string, tz: string) {
   const c = (docs.get('clients/' + cid)?.data || {}) as { accounts?: Record<string, string>; channels?: string[] }
-  const out: Record<string, Tot & { via: string }> = {}, missing: string[] = []
+  const out: Record<string, Series & { via: string }> = {}, missing: string[] = []
   const jobs: Promise<void>[] = []
   for (const [ch, con] of Object.entries(WCH)) {
     const acc = String(c.accounts?.[ch] || '').trim()
@@ -107,7 +126,7 @@ export async function numbersFor(payload: Payload, docs: Docs, cid: string, from
     })())
   }
   jobs.push((async () => {
-    try { const k = await klaviyoFor(payload, cid, from, to, tz); if (k) out.klaviyo = { s: 0, r: k.r.reduce((a, b) => a + b, 0), o: k.o.reduce((a, b) => a + b, 0), via: 'klaviyo' } }
+    try { const k = await klaviyoSeries(payload, cid, from, to, tz); if (k) out.klaviyo = { ...k, via: 'klaviyo' } }
     catch (e) { const s = stored(docs, cid, 'klaviyo', from, to); if (s) out.klaviyo = { ...s, via: 'synced' }; else missing.push(`Klaviyo (${e instanceof Error ? e.message : 'no answer'})`) }
   })())
   await Promise.all(jobs)
@@ -131,9 +150,16 @@ function delta(cur: number, prev: number, lowerIsBetter = false) {
 }
 const CAD_WORD: Record<Cadence, string> = { weekly: 'week', monthly: 'month', quarterly: 'quarter', yearly: 'year' }
 
-type Report = { client?: string; name?: string; cadence?: string; next?: string; to?: unknown; sections?: unknown; note?: string; on?: boolean; tz?: string; lastSent?: Json; history?: Json[]; example?: boolean }
+type Report = { view?: string; client?: string; name?: string; cadence?: string; next?: string; to?: unknown; sections?: unknown; note?: string; on?: boolean; tz?: string; lastSent?: Json; history?: Json[]; example?: boolean }
 
-export async function buildReport(payload: Payload, docs: Docs, id: string, on?: string) {
+export const VIEWS = { stat: 'Stat view', presentation: 'Presentation view' } as const
+const DECK_DAYS = 90
+const siteOrigin = (o?: string) => (o || process.env.NEXT_PUBLIC_SERVER_URL || 'https://www.pacestrat.com').replace(/\/$/, '')
+
+/** Builds one report's email. Presentation view also saves the period's daily numbers behind a
+    random link (/report/<token>) where the client sees the PACE deck; deck: 'send' keeps it 90 days,
+    'preview' one day. */
+export async function buildReport(payload: Payload, docs: Docs, id: string, on?: string, opts: { deck?: 'send' | 'preview'; origin?: string } = {}) {
   const r = docs.get('reports/' + id)?.data as Report | undefined
   if (!r) throw new Error('That report no longer exists.')
   const cid = String(r.client || ''), c = (docs.get('clients/' + cid)?.data || {}) as { name?: string; lead?: string; budget?: number }
@@ -141,13 +167,30 @@ export async function buildReport(payload: Payload, docs: Docs, id: string, on?:
   const cadence = (CADENCES.includes(r.cadence as Cadence) ? r.cadence : 'weekly') as Cadence
   const tz = r.tz || 'UTC', day = on || localNow(tz).date
   const P = periodFor(cadence, day)
-  const [cur, prev] = await Promise.all([numbersFor(payload, docs, cid, P.from, P.to, tz), numbersFor(payload, docs, cid, P.pfrom, P.pto, tz)])
-  if (cur.missing.length) throw new Error('Couldn’t get numbers from ' + cur.missing.join(', '))
+  // One pull covers the period and the one before it (they sit side by side).
+  const ser = await seriesFor(payload, docs, cid, P.pfrom, P.to, tz)
+  if (ser.missing.length) throw new Error('Couldn’t get numbers from ' + ser.missing.join(', '))
+  const split = dayCount(P.pfrom, P.pto), last = dayCount(P.pfrom, P.to) - 1
+  const cur = { ch: Object.fromEntries(Object.entries(ser.ch).map(([k, v]) => [k, { ...sumSeries(v, split, last), via: v.via }])) }
+  const prev = { ch: Object.fromEntries(Object.entries(ser.ch).map(([k, v]) => [k, sumSeries(v, 0, split - 1)])) as Record<string, Tot> }
   if (!Object.keys(cur.ch).length) throw new Error('This client has no connected ad accounts or Klaviyo, so there are no numbers to send.')
   const T = total(cur.ch), PT = total(prev.ch), sections = Array.isArray(r.sections) ? r.sections.map(String) : ['kpis', 'channels', 'summary']
   const label = periodLabel(P.from, P.to), word = CAD_WORD[cadence]
   const lead = c.lead ? docs.get('team/' + c.lead)?.data as { name?: string; email?: string } | undefined : undefined
   const subject = `${c.name} · ${r.name || 'Performance report'} · ${label}`
+  const view = r.view === 'presentation' ? 'presentation' : 'stat'
+  let deckUrl: string | undefined
+  if (view === 'presentation' && opts.deck) {
+    const any = (v: Series) => v.s.some(Boolean) || v.r.some(Boolean) || v.o.some(Boolean)
+    const chans = [...Object.keys(WCH), 'klaviyo'].filter(k => ser.ch[k] && any(ser.ch[k]))
+    const token = randomBytes(32).toString('base64url'), keep = opts.deck === 'preview' ? 1 : DECK_DAYS
+    await payload.create({ collection: 'hq-docs', overrideAccess: true, data: { path: 'deck/' + createHash('sha256').update(token).digest('hex'), col: 'secret', data: {
+      c: { name: c.name }, m: { start: P.pfrom, days: last + 1, ch: Object.fromEntries(chans.map(k => [k, { s: ser.ch[k].s, r: ser.ch[k].r, o: ser.ch[k].o }])) },
+      chans, from: P.from, to: P.to, pfrom: P.pfrom, pto: P.pto, unit: word, title: r.name || 'Performance report', report: id, preview: opts.deck === 'preview',
+      expires: new Date(Date.now() + keep * 864e5).toISOString(), at: new Date().toISOString() } } })
+    deckUrl = siteOrigin(opts.origin) + '/report/' + token
+  }
+  const cta = deckUrl ? `<tr><td style="padding:22px 28px 6px"><a href="${esc(deckUrl)}" style="display:inline-block;background:#EF4136;color:#171717;text-decoration:none;font-weight:bold;font-size:15px;padding:15px 24px;border-radius:999px">View the full report &rarr;</a><div style="font-size:12px;color:#8C8C8C;margin-top:10px">The full presentation opens in your browser, with a PDF download. The link works for ${opts.deck === 'preview' ? 'a day (this is a preview)' : DECK_DAYS + ' days'}.</div></td></tr>` : ''
 
   const kpi = (l: string, v: string, d: { txt: string; color: string }) => `<td width="25%" valign="top" style="padding:14px 12px;border-right:1px solid #EDEDEB"><div style="font-size:11px;letter-spacing:1px;text-transform:uppercase;color:#8C8C8C">${l}</div><div style="font-size:24px;font-weight:bold;letter-spacing:-.5px;margin:8px 0 6px;color:#171717">${v}</div><div style="font-size:12px;color:${d.color}">${d.txt}</div></td>`
   const chRows = Object.entries(cur.ch).sort((a, b) => b[1].s - a[1].s || b[1].r - a[1].r).map(([k, v]) => { const own = OWNED.includes(k), pv = prev.ch[k]
@@ -159,6 +202,7 @@ export async function buildReport(payload: Payload, docs: Docs, id: string, on?:
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:640px;background:#ffffff;border-radius:20px">
 <tr><td style="background:#171717;border-radius:20px 20px 0 0;padding:22px 28px;color:#EDEDEB"><table role="presentation" width="100%"><tr><td style="font-size:15px;font-weight:bold;letter-spacing:2px;color:#EDEDEB">PACE</td><td align="right" style="font-size:12px;color:#8C8C8C">${esc(label)}</td></tr></table></td></tr>
 <tr><td style="padding:28px 28px 4px"><div style="font-size:11px;letter-spacing:1px;text-transform:uppercase;color:#EF4136">${esc(r.name || 'Performance report')}</div><div style="font-size:28px;font-weight:bold;letter-spacing:-.8px;margin-top:6px">${esc(c.name)}</div><div style="font-size:14px;color:#5E5E5E;margin-top:6px">How the ${word} went, compared with the ${word} before.</div></td></tr>
+${cta}
 ${sections.includes('kpis') ? `<tr><td style="padding:18px 16px 8px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #EDEDEB;border-radius:14px"><tr>${T.s ? kpi('Ad spend', short(T.s), delta(T.s, PT.s)) : ''}${kpi('Revenue', short(T.r), delta(T.r, PT.r))}${T.s ? kpi('ROAS', T.roas.toFixed(2) + 'x', delta(T.roas, PT.roas)) + kpi('Cost per purchase', money(T.cpa), delta(T.cpa, PT.cpa, true)) : kpi('Orders', Math.round(Object.values(cur.ch).reduce((a, v) => a + v.o, 0)).toLocaleString('en-US'), delta(Object.values(cur.ch).reduce((a, v) => a + v.o, 0), Object.values(prev.ch).reduce((a, v) => a + v.o, 0)))}</tr></table></td></tr>` : ''}
 ${sections.includes('channels') ? `<tr><td style="padding:14px 28px 14px"><div style="font-size:11px;letter-spacing:1px;text-transform:uppercase;color:#8C8C8C;margin-bottom:6px">By channel</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:13.5px"><tr style="color:#8C8C8C;font-size:11px"><td>Channel</td><td align="right">Spend</td><td align="right">Revenue</td><td align="right">ROAS</td><td align="right">Revenue vs prior</td></tr>${chRows}</table></td></tr>` : ''}
 ${pace}${note}
@@ -167,13 +211,13 @@ ${pace}${note}
   const text = [`${c.name} · ${r.name || 'Performance report'} · ${label}`, '',
     T.s ? `Ad spend ${money(T.s)} (${delta(T.s, PT.s).txt})` : '', `Revenue ${money(T.r)} (${delta(T.r, PT.r).txt})`, T.s ? `ROAS ${T.roas.toFixed(2)}x (${delta(T.roas, PT.roas).txt})` : '', T.s ? `Cost per purchase ${money(T.cpa)} (${delta(T.cpa, PT.cpa, true).txt})` : '', '',
     ...Object.entries(cur.ch).map(([k, v]) => `${CHN[k] || k}: ${OWNED.includes(k) ? '' : 'spend ' + money(v.s) + ', '}revenue ${money(v.r)}`),
-    note ? '\n' + (r.note || '').trim() : '', '', 'Pace'].filter(x => x !== '').join('\n')
+    note ? '\n' + (r.note || '').trim() : '', deckUrl ? '\nThe full report: ' + deckUrl : '', '', 'Pace'].filter(x => x !== '').join('\n')
   const to = (Array.isArray(r.to) ? r.to : []).map(x => String(x).trim()).filter(x => EMAIL.test(x)).slice(0, 25)
-  return { subject, html, text, to, replyTo: lead?.email && EMAIL.test(lead.email) ? lead.email : undefined, period: P, label, cadence, tz, report: r, via: Object.fromEntries(Object.entries(cur.ch).map(([k, v]) => [k, v.via])) }
+  return { subject, html, text, to, replyTo: lead?.email && EMAIL.test(lead.email) ? lead.email : undefined, period: P, label, cadence, tz, report: r, view, deckUrl, via: Object.fromEntries(Object.entries(cur.ch).map(([k, v]) => [k, v.via])) }
 }
 
 /** Builds and emails one report, and records how it went on the report. A scheduled send also moves the date on. */
-export async function sendReport(payload: Payload, id: string, opts: { scheduled?: boolean; by?: string } = {}) {
+export async function sendReport(payload: Payload, id: string, opts: { scheduled?: boolean; by?: string; origin?: string } = {}) {
   const docs = await loadDocs(payload)
   const path = 'reports/' + id, at = new Date().toISOString()
   const note = async (entry: Json, move: boolean) => {
@@ -185,11 +229,11 @@ export async function sendReport(payload: Payload, id: string, opts: { scheduled
   }
   try {
     if (!mailReady()) throw new Error('Email isn’t set up on the server (RESEND_API_KEY and HQ_MAIL_FROM).')
-    const b = await buildReport(payload, docs, id, opts.scheduled ? (docs.get(path)?.data as Report)?.next : undefined)
+    const b = await buildReport(payload, docs, id, opts.scheduled ? (docs.get(path)?.data as Report)?.next : undefined, { deck: 'send', origin: opts.origin })
     if (!b.to.length) throw new Error('This report has no recipients. Add the client’s email in Edit.')
     const sent = await sendMail({ to: b.to, subject: b.subject, html: b.html, text: b.text, replyTo: b.replyTo })
     if (!sent.ok) throw new Error('The email service said: ' + sent.error)
-    const entry = { at, ok: true, to: b.to, period: b.label, scheduled: !!opts.scheduled, by: opts.by || null }
+    const entry = { at, ok: true, to: b.to, period: b.label, view: b.view, ...(b.deckUrl ? { deck: b.deckUrl } : {}), scheduled: !!opts.scheduled, by: opts.by || null }
     await note(entry, !!opts.scheduled)
     return { ...entry, ok: true as const }
   } catch (e) {
@@ -201,7 +245,14 @@ export async function sendReport(payload: Payload, id: string, opts: { scheduled
 }
 
 /** Sends every report that's due: switched on, date reached, after 8am where its people are. Stops early to stay inside the function's time limit; what's left goes next hour. */
-export async function runDue(payload: Payload, budgetMs = 14000) {
+/** Deletes report links past their date. */
+async function dropOldDecks(payload: Payload) {
+  const res = await payload.find({ collection: 'hq-docs', where: { and: [{ col: { equals: 'secret' } }, { path: { like: 'deck/' } }] }, limit: 300, depth: 0, overrideAccess: true })
+  for (const d of res.docs as unknown as { id: number | string; path: string; data?: { expires?: string } }[])
+    if (d.path.startsWith('deck/') && !(Date.parse(String(d.data?.expires)) > Date.now())) await payload.delete({ collection: 'hq-docs', id: d.id, overrideAccess: true })
+}
+
+export async function runDue(payload: Payload, budgetMs = 14000, origin?: string) {
   const t0 = Date.now(), docs = await loadDocs(payload), done: { id: string; ok: boolean; error?: string }[] = []
   const due = [...docs].filter(([p, d]) => {
     if (!p.startsWith('reports/')) return false
@@ -213,8 +264,9 @@ export async function runDue(payload: Payload, budgetMs = 14000) {
   }).map(([p]) => p.slice(8))
   for (const id of due) {
     if (Date.now() - t0 > budgetMs) break
-    const r = await sendReport(payload, id, { scheduled: true })
+    const r = await sendReport(payload, id, { scheduled: true, origin })
     done.push({ id, ok: r.ok, ...(r.ok ? {} : { error: r.error }) })
   }
+  if (Date.now() - t0 < budgetMs) await dropOldDecks(payload).catch(() => {})
   return { due: due.length, done }
 }

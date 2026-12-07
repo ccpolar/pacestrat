@@ -12,6 +12,8 @@ const nextConfig = {
     // them; the routes read them from disk, so they ship with those functions.
     '/hq': ['./hq/**/*'],
     '/hq/**/*': ['./hq/**/*'],
+    // The public report page (presentation-view emails) draws the deck from hq/deck.js.
+    '/report/**/*': ['./hq/deck.js', './hq/report.html'],
   },
 }
 

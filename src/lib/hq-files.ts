@@ -7,6 +7,8 @@ import path from 'path'
 const TYPES: Record<string, string> = {
   'app.js': 'text/javascript; charset=utf-8',
   'platform.js': 'text/javascript; charset=utf-8',
+  'deck.js': 'text/javascript; charset=utf-8',
+  'report.html': 'text/html; charset=utf-8',
   'styles.css': 'text/css; charset=utf-8',
   'index.html': 'text/html; charset=utf-8',
   'login.html': 'text/html; charset=utf-8',
@@ -34,7 +36,7 @@ export function hqVersion() {
   version ??= (async () => {
     const { createHash } = await import('crypto')
     const h = createHash('sha256')
-    for (const f of ['index.html', 'app.js', 'platform.js', 'styles.css']) h.update((await hqFile(f))!.body)
+    for (const f of ['index.html', 'app.js', 'deck.js', 'platform.js', 'styles.css']) h.update((await hqFile(f))!.body)
     return h.digest('base64url').slice(0, 16)
   })()
   return version

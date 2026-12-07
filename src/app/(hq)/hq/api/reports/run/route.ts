@@ -18,7 +18,7 @@ async function run(req: Request) {
   const got = Buffer.from(req.headers.get('x-pace-cron') || ''), want = Buffer.from(cronToken())
   if (!process.env.PAYLOAD_SECRET || got.length !== want.length || !timingSafeEqual(got, want)) return json({ code: 'unauthenticated' }, 401)
   const payload = await getPayload({ config })
-  return json(await runDue(payload))
+  return json(await runDue(payload, 14000, new URL(req.url).origin))
 }
 
 export const GET = run

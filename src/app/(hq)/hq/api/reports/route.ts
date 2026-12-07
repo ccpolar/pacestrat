@@ -25,11 +25,11 @@ export async function POST(req: Request) {
   const id = String(b?.id || '')
   if (!/^[\w-]{1,80}$/.test(id) || !docs.get('reports/' + id)) return json({ code: 'not_found', message: 'That report no longer exists.' }, 404)
   if (b?.action === 'preview') {
-    try { const r = await buildReport(payload, docs, id); return json({ ok: true, subject: r.subject, html: r.html, to: r.to, period: r.label, via: r.via }) }
+    try { const r = await buildReport(payload, docs, id, undefined, { deck: 'preview', origin: new URL(req.url).origin }); return json({ ok: true, subject: r.subject, html: r.html, to: r.to, period: r.label, via: r.via, view: r.view, deckUrl: r.deckUrl }) }
     catch (e) { return json({ code: 'report_failed', message: e instanceof Error ? e.message : String(e) }, 502) }
   }
   if (b?.action === 'send') {
-    const r = await sendReport(payload, id, { by: user.name || user.email })
+    const r = await sendReport(payload, id, { by: user.name || user.email, origin: new URL(req.url).origin })
     return r.ok ? json(r) : json({ code: 'report_failed', message: r.error }, 502)
   }
   return json({ code: 'invalid_argument', message: 'bad request' }, 400)
