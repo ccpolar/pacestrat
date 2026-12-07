@@ -625,3 +625,19 @@ button.tag.chf:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 /* Report email preview */
 .mailframe{width:100%;height:68vh;border:1px solid var(--line);border-radius:14px;background:#EDEDEB}
 .kl-menu input{accent-color:var(--ink)}
+/* Account people: small grey name pills */
+.lps{display:inline-flex;gap:5px;flex-wrap:wrap;margin-left:auto}
+.lp{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;background:rgba(23,23,23,.06);border:1px solid var(--line);color:var(--muted);font:500 11.5px/1.2 var(--font-body);white-space:nowrap}
+.head .row:has(> .lps){width:100%}
+/* Connect Claude walkthrough */
+.cw-dots{display:flex;align-items:center;gap:6px;margin-bottom:14px}
+.cw-dots i{width:22px;height:4px;border-radius:2px;background:var(--line)}
+.cw-dots i.on{background:var(--ink)}.cw-dots i.done{background:var(--grey)}
+.cw-dots span{margin-left:8px;font-size:12px;color:var(--muted)}
+.cw-t{font:500 22px/1.2 var(--font-display);letter-spacing:-.02em;margin:0 0 10px}
+.cw-b{font-size:14px;line-height:1.6;min-height:150px}.cw-b p{margin:0 0 10px}.cw-b ol{margin:0 0 10px;padding-left:18px}
+.cw-b .in{font-size:13px}
+.cw-note{color:var(--muted);font-size:12.5px}
+.cw-ask{padding:10px 14px;border-radius:12px;background:var(--light);font-style:italic}
+.kl-chk input:disabled+i{opacity:.35;cursor:not-allowed}
+.cw .acts{display:flex;justify-content:space-between;align-items:center;margin-top:8px}

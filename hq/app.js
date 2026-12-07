@@ -327,6 +327,7 @@ function draw() {
   const sy = $('#sync'), lab = { ok: ['Saved to shared workspace', 'ok'], connecting: ['Connecting', ''], slow: ['Reconnecting', 'bad'], bad: ['Connection trouble', 'bad'], readonly: ['View only', ''], none: ['Not saving in this view', 'bad'] }[UI.sync];
   sy.textContent = lab[0]; sy.className = 'sync ' + lab[1];
   $('#askBtn').hidden = !sample || !can('ai');
+  const cb = $('#claudeBtn'); if (cb) cb.hidden = !can('ai') || (!isOwner() && !meId());
   maybeWelcome();
   $$('.nav a[data-r=reports]').forEach(a => { a.hidden = !can('perf'); });
   drawPages(here); appChrome(here);
@@ -375,6 +376,12 @@ setInterval(() => checkUpdate(), 5 * 60e3);
 addEventListener('focus', () => checkUpdate());
 addEventListener('online', () => checkUpdate(true));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); else if (UPD.ready && updSafe()) setTimeout(() => { if (document.hidden && updSafe()) location.reload(); }, 1500); });
+/* Stay signed in: logins last 30 days, and an open or reopened app renews its login,
+   so a reload never lands on the sign-in page while someone is using HQ. */
+let renewedAt = 0;
+const renewLogin = () => { if (Date.now() - renewedAt < 30 * 60e3) return; renewedAt = Date.now(); fetch('/api/users/refresh-token', { method: 'POST', credentials: 'same-origin' }).catch(() => { renewedAt = 0; }); };
+renewLogin(); setInterval(renewLogin, 60 * 60e3); addEventListener('focus', renewLogin);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) renewLogin(); });
 const go = h => { if (location.hash === h) route(); else location.hash = h; };
 
 /* ── Phones: the sidebar is the "More" sheet, tables read as stacked rows ── */
@@ -465,7 +472,7 @@ VIEWS.overview = () => {
   const now = new Date(), t = TODAY(), open = taskList().filter(x => x.status !== 'done'), P = can('perf'), $$m = can('money');
   if (!Object.keys(S.clients).length && !open.length) return sec('Overview', '01') + `<div class="head"><div><h1>The table is open. <span class="dim">Seat your first client.</span></h1><p class="sublead">Add a client to give it a hub for assets, info and links, then put the team on the calendar.</p></div><div class="row">${can('clients') ? '<button class="btn plus" data-a="newclient">New client</button>' : ''}${isOwner() ? '<button class="btn plus" data-a="newmember">Add teammate</button>' : ''}</div></div>`;
   const due = open.filter(x => x.date === t), late = open.filter(isLate), wkEnd = iso(addD(monday(now), 6)), week = open.filter(x => x.date > t && x.date <= wkEnd);
-  const gate = { Pacing: $$m, ROAS: P, Goal: P, Setup: can('clients'), Report: P }, al = alerts().filter(a => gate[a.tag] !== false), PR = period('ov'), ru = P ? rollupP(PR) : null;
+  const gate = { Pacing: $$m, ROAS: P, Goal: P, Setup: can('clients'), Report: P }, al = alerts().filter(a => gate[a.tag] !== false), PR = period('ov'), Y1 = addD(pd(t), -1), MTD0 = iso(new Date(Y1.getFullYear(), Y1.getMonth(), 1)), MTD1 = iso(Y1), ru = P ? rollupP(PR) : null;
   const off = $$m ? clientList().filter(c => { const p = pacing(c.id); return p && p.off; }).length : 0;
   const bits = [`${due.length} due today`]; if (late.length) bits.push(`${late.length} overdue`); if ($$m) bits.push(off ? `${off} account${off > 1 ? 's' : ''} off pace` : 'every account on pace');
   const tile = (label, val, d, sp) => `<div class="card kpi"><h3>${label}</h3><div class="v num">${val}</div><div class="foot"><span>${d} vs ${PR.vs}</span>${sp}</div></div>`;
@@ -475,13 +482,13 @@ VIEWS.overview = () => {
   const load = teamList().map(m => { const n = wkN[m.id]; return `<div class="li">${av(m.id)}<span class="t"><b>${esc(m.name)}</b><small>${esc(m.role || '')}</small></span><span style="width:34%"><div class="bar"><i style="width:${n / top * 100}%"></i></div></span><span class="num" style="width:28px;text-align:right">${n}</span></div>`; }).join('');
   const mid = meId(), myOpen = mid ? open.filter(x => arr(x.who).includes(mid)) : [];
   const rows = clientList().map(c => {
-    const k = P && kpP(c.id, PR), p = $$m && pacing(c.id), nx = open.find(x => x.client === c.id && x.date >= t), g = k && c.goalRoas ? k.cur.roas >= c.goalRoas : null, st = CSTAT[c.status] || CSTAT.active;
+    const k = P && kpP(c.id, PR), mm = $$m && M(c.id), mtd = mm ? sumRange(mm, mIdx(mm, MTD0), mIdx(mm, MTD1)).s : null, nx = open.find(x => x.client === c.id && x.date >= t), g = k && c.goalRoas ? k.cur.roas >= c.goalRoas : null, st = CSTAT[c.status] || CSTAT.active;
     return `<tr class="go" data-a="go" data-h="#client-${c.id}"><td><b>${esc(c.name)}</b><br><small style="color:var(--muted)">${esc(c.industry || '')}</small></td><td>${av(c.lead)}</td>`
       + (P ? `<td class="r num">${k ? s$(k.cur.s) : '–'}</td><td class="r num">${k ? s$(k.cur.r) : '–'}</td><td class="r num">${k ? k.cur.roas.toFixed(2) : '–'}</td><td>${g === null ? `<span class="st ${st[1]}">${st[0]}</span>` : `<span class="st ${g ? 'good' : 'crit'}">${g ? 'On goal' : 'Below'} ${(+c.goalRoas).toFixed(1)}</span>`}</td>` : `<td><span class="st ${st[1]}">${st[0]}</span></td>`)
-      + ($$m ? `<td style="min-width:150px">${p ? pacingBar(p) + `<small style="color:var(--muted)">${s$(p.mtd)} of ${s$(p.budget)}</small>` : '<small style="color:var(--muted)">No budget data</small>'}</td>` : '')
+      + ($$m ? `<td class="r num">${mtd === null ? '<small style="color:var(--muted)">No data</small>' : money(mtd)}</td>` : '')
       + `<td>${nx ? `<b>${esc(nx.title)}</b><br><small style="color:var(--muted)">${rel(nx.date)}</small>` : '<small style="color:var(--muted)">Nothing scheduled</small>'}</td></tr>`;
   }).join('');
-  const heads = '<th>Client</th><th>Lead</th>' + (P ? '<th class="r">Spend</th><th class="r">Revenue</th><th class="r">ROAS</th><th>Goal</th>' : '<th>Status</th>') + ($$m ? '<th>Budget pace, month to date</th>' : '') + '<th>Next up</th>';
+  const heads = '<th>Client</th><th>Lead</th>' + (P ? '<th class="r">Spend</th><th class="r">Revenue</th><th class="r">ROAS</th><th>Goal</th>' : '<th>Status</th>') + ($$m ? '<th class="r">Ad spend, month to date</th>' : '') + '<th>Next up</th>';
   return sec('Overview', '01', ru ? dataTag(clientList().map(c => c.id).filter(id => S.metrics[id])) : '') + `<div class="head"><div><h1>${now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}. <span class="dim">${bits.join(', ')}.</span></h1></div><div class="row">${P ? rangeBar(PR) : ''}${can('tasks') ? '<button class="btn plus" data-a="newtask">New assignment</button>' : ''}</div></div>
   ${ru ? gapNote(clientList().map(c => c.id), PR) : ''}${kpis}
   <div class="grid g21"><div class="card">${mid && !can('tasks') ? `<h3>On your plate <span>${myOpen.length}</span></h3><div class="list" style="margin-bottom:22px">${myOpen.slice(0, 6).map(x => taskRow(x)).join('') || '<div class="empty">Nothing assigned to you.</div>'}</div>` : ''}<h3>Today <span>${due.length + late.length}</span></h3><div class="list">${[...late, ...due].map(x => taskRow(x)).join('') || '<div class="empty">Nothing due today.</div>'}</div>
@@ -623,12 +630,13 @@ const killAgo = ts => { const t = Date.parse(ts); if (!t) return ''; const d = M
 const killOpen = () => withId('kill').filter(k => !k.done);
 // Who a to-do is for: a list now; older items saved one id as a string.
 const kWho = k => (Array.isArray(k.who) ? k.who : [k.who]).filter(x => x && S.team[x]);
+const mayKill = k => !kWho(k).length || kWho(k).includes(meId());
 VIEWS.kill = () => {
   const mid = meId(), f = UI.killWho || '', inF = k => !f || kWho(k).includes(f);
   const open = killOpen().filter(inF).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
   const done = withId('kill').filter(k => k.done && inF(k)).sort((a, b) => String(b.doneAt || '').localeCompare(String(a.doneAt || '')));
   const by = (id, pre) => tname(id) ? `${pre} ${esc(tname(id).split(' ')[0])} ` : pre + ' ';
-  const row = k => `<div class="kl-row${k.done ? ' done' : ''}"><label class="kl-chk"><input type="checkbox" data-c="killDone" data-id="${k.id}" ${k.done ? 'checked' : ''} aria-label="${k.done ? 'Not done yet' : 'Done'}: ${esc(k.text)}"><i aria-hidden="true"></i></label>
+  const row = k => `<div class="kl-row${k.done ? ' done' : ''}"><label class="kl-chk"><input type="checkbox" data-c="killDone" data-id="${k.id}" ${k.done ? 'checked' : ''} ${mayKill(k) ? '' : `disabled title="Only ${esc(kWho(k).map(x => tname(x).split(' ')[0]).join(' or '))} can check this off"`} aria-label="${k.done ? 'Not done yet' : 'Done'}: ${esc(k.text)}"><i aria-hidden="true"></i></label>
     <div class="kl-t"><span>${esc(k.text)}</span><small>${k.done ? by(k.doneBy, 'Killed by') + killAgo(k.doneAt) : by(k.by, 'Added by') + killAgo(k.at)}${kWho(k).length ? ` · for ${esc(kWho(k).map(x => tname(x).split(' ')[0]).join(', '))}` : ''}</small></div>
     ${kWho(k).length ? avs(kWho(k)) : ''}<button class="icon kl-x" data-a="killDel" data-id="${k.id}" aria-label="Delete: ${esc(k.text)}">×</button></div>`;
   const shown = UI.killAll ? done : done.slice(0, 15);
@@ -646,7 +654,7 @@ FORMS.kill = (v, f) => {
   const mid = meId(); persist('kill', uid(), { text, who: picked(f, 'who').filter(x => S.team[x]), by: mid || '', at: new Date().toISOString(), done: false });
   setTimeout(() => { const i = $('#kl-text'); if (i) { i.value = ''; i.focus(); } }, 30);
 };
-CHG.killDone = el => { const mid = meId(); edit('kill', el.dataset.id, d => { d.done = el.checked; if (el.checked) { d.doneAt = new Date().toISOString(); d.doneBy = mid || ''; } else { delete d.doneAt; delete d.doneBy; } }); };
+CHG.killDone = el => { const mid = meId(), k = S.kill[el.dataset.id]; if (k && !mayKill(k)) { toast('Only ' + kWho(k).map(x => tname(x).split(' ')[0]).join(' or ') + ' can check this off.'); return render(true); } edit('kill', el.dataset.id, d => { d.done = el.checked; if (el.checked) { d.doneAt = new Date().toISOString(); d.doneBy = mid || ''; } else { delete d.doneAt; delete d.doneBy; } }); };
 ACT.killDel = el => persist('kill', el.dataset.id, null);
 /* The add form's "for whom": a dropdown of checkboxes, so a to-do can be for several people. */
 const killWhoLabel = ids => !ids.length ? 'Anyone' : ids.length === 1 ? tname(ids[0]).split(' ')[0] : ids.length === 2 ? ids.map(x => tname(x).split(' ')[0]).join(' & ') : ids.length + ' people';
@@ -661,7 +669,7 @@ ACT.killClear = () => { const f = UI.killWho || '', ids = withId('kill').filter(
 VIEWS.clients = () => {
   const cl = clientList(), t = TODAY();
   const cards = cl.map(c => { const k = can('perf') && kp(c.id, 30), n = taskList().filter(x => x.client === c.id && x.status !== 'done').length, st = CSTAT[c.status] || CSTAT.active;
-    return `<a class="card cc" href="#client-${c.id}"><div class="row" style="justify-content:space-between"><span class="mono">${esc(initials(c.name))}</span><span class="st ${st[1]}">${st[0]}</span></div><div><div class="nm">${esc(c.name)}</div><small style="color:var(--muted)">${esc(c.industry || '')}</small></div><div class="row">${arr(c.channels).map(ch => `<span class="tag">${esc(CHN[ch] || ch)}</span>`).join('')}</div><div class="mini">${can('perf') ? `<div><b class="num">${k ? s$(k.cur.s) : '–'}</b>Spend, 30d</div><div><b class="num">${k ? k.cur.roas.toFixed(2) : '–'}</b>ROAS</div>` : `<div><b class="num">${arr(c.assets).length}</b>Assets</div><div><b class="num">${arr(c.links).length}</b>Links</div>`}<div><b class="num">${n}</b>Open work</div></div><div class="row" style="justify-content:space-between;font-size:12.5px;color:var(--muted)"><span class="row">${av(c.lead)} ${esc(tname(c.lead) || 'No lead')}</span><span>${arr(c.assets).length} assets · ${arr(c.links).length} links</span></div></a>`; }).join('');
+    return `<a class="card cc" href="#client-${c.id}"><div class="row" style="justify-content:space-between"><span class="mono">${esc(initials(c.name))}</span><span class="st ${st[1]}">${st[0]}</span></div><div><div class="nm">${esc(c.name)}</div><small style="color:var(--muted)">${esc(c.industry || '')}</small></div><div class="row">${arr(c.channels).map(ch => `<span class="tag">${esc(CHN[ch] || ch)}</span>`).join('')}</div><div class="mini">${can('perf') ? `<div><b class="num">${k ? s$(k.cur.s) : '–'}</b>Spend, 30d</div><div><b class="num">${k ? k.cur.roas.toFixed(2) : '–'}</b>ROAS</div>` : `<div><b class="num">${arr(c.assets).length}</b>Assets</div><div><b class="num">${arr(c.links).length}</b>Links</div>`}<div><b class="num">${n}</b>Open work</div></div><div class="row" style="justify-content:space-between;font-size:12.5px;color:var(--muted)"><span class="row">${c.lead && S.team[c.lead] ? `<span class="lp" title="Account lead">${esc(tname(c.lead))}</span>` : 'No lead'}</span><span>${arr(c.assets).length} assets · ${arr(c.links).length} links</span></div></a>`; }).join('');
   const list = UI.clientView === 'list', seg = cl.length ? `<span class="seg" role="group" aria-label="Show clients as"><button class="${list ? '' : 'on'}" data-a="clientView" data-m="cards" aria-pressed="${!list}">Cards</button><button class="${list ? 'on' : ''}" data-a="clientView" data-m="list" aria-pressed="${list}">List</button></span>` : '';
   const body = !cl.length ? `<div class="empty"><b>No clients yet</b>Add one to give it a hub for assets, info, links and work.</div>` : list ? clientTable(cl) : `<div class="grid g3">${cards}</div>`;
   return sec('Clients', '03') + `<div class="head"><div><h1>${cl.length || 'No'} at the table. <span class="dim">Everything about each one, in one place.</span></h1></div><div class="row">${seg}<button class="btn plus" data-a="newclient">New client</button></div></div>${body}`;
@@ -674,7 +682,7 @@ function clientTable(cl) {
     return `<tr class="go" data-a="go" data-h="#client-${c.id}">
       <td><span class="row" style="flex-wrap:nowrap"><span class="mono sm">${esc(initials(c.name))}</span><span><a href="#client-${c.id}" class="cl-name"><b>${esc(c.name)}</b></a>${c.industry ? `<br><small style="color:var(--muted)">${esc(c.industry)}</small>` : ''}</span></span></td>
       <td><span class="st ${st[1]}">${st[0]}</span></td>
-      <td><span class="row" style="flex-wrap:nowrap">${c.lead && S.team[c.lead] ? `${av(c.lead)} ${esc(tname(c.lead))}` : '<span style="color:var(--muted)">No lead</span>'}</span></td>
+      <td><span class="row" style="flex-wrap:nowrap">${c.lead && S.team[c.lead] ? `<span class="lp" title="Account lead">${esc(tname(c.lead))}</span>` : '<span style="color:var(--muted)">No lead</span>'}</span></td>
       <td class="hide-sm">${arr(c.channels).map(ch => esc(CHN[ch] || ch)).join(', ') || '<span style="color:var(--muted)">None yet</span>'}</td>
       ${perf ? `<td class="r num">${k ? s$(k.cur.s) : '–'}</td><td class="r num">${k ? k.cur.roas.toFixed(2) : '–'}</td>` : ''}
       <td class="r num">${mine.length}</td>
@@ -715,7 +723,7 @@ VIEWS.client = () => {
   const tabs = { ...(can('perf') ? { performance: ['Performance', ''] } : {}), ...(can('perf') && String((c.accounts || {}).meta || '').trim() ? { ads: ['Meta ads', ''] } : {}), attention: ['Needs attention', al.length || ''], assets: ['Assets', arr(c.assets).length], info: ['Info', ''], links: ['Links', arr(c.links).length], integrations: ['Integrations', ''], work: ['Work', openT.length] };
   const tab = tabs[UI.tab] ? UI.tab : Object.keys(tabs)[0];
   return sec('Client hub', '03', `<span class="st ${st[1]}">${st[0]}</span>`) + `<a class="crumb" href="#clients">← All clients</a>
-  <div class="head"><div><h1>${esc(c.name)} <span class="dim">${esc(c.industry || '')}</span></h1><div class="row" style="margin-top:12px">${chPills(c, id)}<span style="color:var(--muted);font-size:13px">${c.since ? 'Since ' + fD(c.since + '-01', { month: 'short', year: 'numeric' }) : ''}</span>${avs([c.lead, ...arr(c.team).filter(x => x !== c.lead)])}</div></div>
+  <div class="head"><div><h1>${esc(c.name)} <span class="dim">${esc(c.industry || '')}</span></h1><div class="row" style="margin-top:12px">${chPills(c, id)}<span style="color:var(--muted);font-size:13px">${c.since ? 'Since ' + fD(c.since + '-01', { month: 'short', year: 'numeric' }) : ''}</span>${leadPills(c)}</div></div>
     <div class="row">${can('perf') && M(id) ? `<button class="pill" data-a="repOpen" data-id="${id}">Report PDF</button>` : ''}<button class="pill" data-a="editclient" data-id="${id}">Edit client</button><button class="btn plus" data-a="newtask" data-client="${id}">New assignment</button></div></div>
   <div class="tabs" role="tablist">${Object.entries(tabs).map(([k, [l, n]]) => `<button role="tab" aria-selected="${k === tab}" class="${k === tab ? 'on' : ''}" data-a="tab" data-t="${k}">${l}${n !== '' ? `<em>${n}</em>` : ''}</button>`).join('')}</div>` + (tab === 'attention' ? CT.attention(c, id, al) : CT[tab](c, id, tasks));
 };
@@ -743,6 +751,8 @@ ACT.chf = el => {
   render(true);
 };
 const CT = {};
+const leadPills = c => { const l = [c.lead, ...arr(c.team).filter(x => x !== c.lead)].filter(x => x && S.team[x]);
+  return l.length ? `<span class="lps">${l.map(x => `<span class="lp" title="${x === c.lead ? 'Account lead' : 'On the account'}">${esc(tname(x))}</span>`).join('')}</span>` : ''; };
 CT.attention = (c, id, al) => `<div class="grid g2 attn"><div class="card dark"><h3>Needs attention <span>${al.length}</span></h3>${al.map(alertBtn).join('') || `<p style="color:var(--grey)">All clear. Nothing needs attention for ${esc(c.name)}.</p>`}</div>
   <div class="card"><h3>What shows here</h3><p style="color:var(--muted);font-size:13.5px;line-height:1.55">Overdue and upcoming assignments, budget pace, a week-over-week ROAS drop of more than 12%, the ROAS goal, reports due in the next two days, onboarding steps, account IDs still to map, numbers that are out of date or still sample, and any channel that spent this week without an order. The pacing, ROAS, goal and account items also show on the Overview.</p></div></div>`;
 CT.performance = (c, id) => {
@@ -1216,7 +1226,7 @@ function claudeTab() {
     : !Array.isArray(UI.conns) ? '<p style="color:var(--muted);font-size:13px">Loading…</p>'
     : list.length ? `<div class="list">${list.map(c => `<div class="li"><span class="t"><b>${esc(c.client)}${O && !c.mine && c.user ? ` <span style="color:var(--muted);font-weight:400">· ${esc(c.user.name || c.user.email)}</span>` : ''}</b><small>Via ${esc(c.host)} · connected ${esc(fD(c.created.slice(0, 10), { month: 'short', day: 'numeric', year: 'numeric' }))} · last sign-in ${esc(ago(c.used))}</small></span><button class="pill sm" data-a="dropConn" data-id="${esc(c.id)}">Disconnect</button></div>`).join('')}</div>`
     : '<p style="color:var(--muted);font-size:13px">Nothing connected yet.</p>';
-  return `<div class="grid g2"><div class="card stack"><h3>Connect your Claude</h3>
+  return `<div class="grid g2"><div class="card stack"><h3>Connect your Claude <button class="pill sm" data-a="claudeSetup">Walk me through it</button></h3>
     <p style="margin:0;font-size:13.5px;color:var(--muted)">Use Pace HQ from the Claude desktop app, on your own Claude plan. Claude sees and changes only what you can here.</p>
     <ol style="margin:0;padding-left:18px;font-size:13.5px;line-height:1.6">
       <li>In Claude, open <b>Settings → Connectors</b> and choose <b>Add custom connector</b>.</li>
@@ -1230,6 +1240,32 @@ function claudeTab() {
 }
 ACT.copyMcp = async () => { try { await navigator.clipboard.writeText(MCP_URL()); toast('Connector URL copied.'); } catch (e) { const i = $('#mcp-url'); if (i) { i.focus(); i.select(); } toast('Copy was blocked. The URL is selected: copy it by hand.'); } };
 ACT.reloadConns = () => { UI.conns = undefined; loadConns(); };
+/* A step-by-step walkthrough for adding Pace HQ to Claude as a custom connector. */
+const CW = [
+  ['Open Claude’s connector settings', () => `<p>In the Claude app or at claude.ai, go to <b>Settings → Connectors</b>.</p><p><a class="btn solid" href="https://claude.ai/settings/connectors" target="_blank" rel="noopener">Open Claude settings ↗</a></p><p class="cw-note">On a Claude Team or Enterprise plan, an admin of that Claude organization may need to add the connector first, under Organization settings → Connectors.</p>`],
+  ['Add Pace HQ as a custom connector', () => `<p>Click <b>Add custom connector</b>. Name it <b>Pace HQ</b> and paste this URL:</p><div class="row" style="flex-wrap:nowrap;margin:10px 0"><input class="in" id="mcp-url" readonly value="${esc(MCP_URL())}" aria-label="Connector URL"><button class="pill sm" data-a="copyMcp">Copy</button></div><p class="cw-note">Leave the advanced settings empty. Then click <b>Add</b>.</p>`],
+  ['Connect and allow', () => `<p>Click <b>Connect</b> next to Pace HQ. A Pace HQ window opens:</p><ol><li>Sign in with your Pace HQ email and password if it asks.</li><li>Click <b>Allow</b>.</li></ol><p>You land back in Claude with Pace HQ connected. Claude can see and change only what you can here.</p>`],
+  ['Try it', () => `<p>Start a new chat. In the tools menu, make sure <b>Pace HQ</b> is switched on, then ask something like:</p><p class="cw-ask">“What’s on my plate in Pace HQ this week?”</p><p><button class="pill" data-a="cwCheck">Check my connection</button> <span id="cw-st" class="cw-note"></span></p>`],
+];
+ACT.claudeSetup = () => { UI.cw = 0; cwDraw(); };
+function cwDraw() {
+  if (!isOwner() && !meId()) return modal(`<h2><span>Connect Claude</span><button class="icon" data-a="close" aria-label="Close">×</button></h2><div class="empty"><b>Link your seat first</b>Once the page owner confirms which teammate you are, you can connect Claude.</div>`);
+  if (!can('ai')) return modal(`<h2><span>Connect Claude</span><button class="icon" data-a="close" aria-label="Close">×</button></h2><div class="empty"><b>Your role doesn't include Claude</b>Ask whoever runs Pace HQ to turn on Claude for your role.</div>`);
+  const i = UI.cw, [t, body] = CW[i];
+  modal(`<h2><span>Connect Claude</span><button class="icon" data-a="close" aria-label="Close">×</button></h2>
+  <div class="cw"><div class="cw-dots">${CW.map((_, j) => `<i class="${j < i ? 'done' : j === i ? 'on' : ''}"></i>`).join('')}<span>Step ${i + 1} of ${CW.length}</span></div>
+  <h3 class="cw-t">${t}</h3><div class="cw-b">${body()}</div>
+  <div class="acts">${i ? '<button type="button" class="pill" data-a="cwStep" data-d="-1">Back</button>' : '<span></span>'}${i < CW.length - 1 ? '<button type="button" class="btn solid" data-a="cwStep" data-d="1">Next</button>' : '<button type="button" class="btn solid" data-a="close">Done</button>'}</div></div>`);
+}
+ACT.cwStep = el => { UI.cw = Math.max(0, Math.min(CW.length - 1, (UI.cw || 0) + +el.dataset.d)); cwDraw(); };
+ACT.cwCheck = async el => {
+  const st = $('#cw-st'); if (!userCap) { if (st) st.textContent = 'Can’t check from here. Look in Settings → Claude.'; return; }
+  el.disabled = true; if (st) st.textContent = 'Checking…';
+  try { const l = await userCap.claudeConnections(), mine = (Array.isArray(l) ? l : []).filter(c => c.mine); UI.conns = Array.isArray(l) ? l : UI.conns;
+    if (st) st.innerHTML = mine.length ? `<b style="color:var(--good, #1E7F52)">Connected.</b> Via ${esc(mine[0].host)}, last sign-in ${esc(ago(mine[0].used))}.` : 'Not connected yet. Finish step 3, then check again.'; }
+  catch (e) { if (st) st.textContent = 'Couldn’t check right now. Try again.'; }
+  el.disabled = false;
+};
 ACT.dropConn = async el => { if (!userCap) return; el.disabled = true; try { await userCap.disconnectClaude(el.dataset.id); UI.conns = Array.isArray(UI.conns) ? UI.conns.filter(c => c.id !== el.dataset.id) : UI.conns; toast('Disconnected. That Claude can no longer reach Pace HQ.'); } catch (e) { toast('Couldn’t disconnect. Try again.'); } render(true); };
 CHG.setRole = el => edit('team', el.dataset.id, d => { d.roleId = S.roles[el.value] ? el.value : ''; delete d.example; });
 

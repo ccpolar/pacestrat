@@ -117,7 +117,8 @@ const self = ({ req }: AccessArgs) => {
 
 export const Users: CollectionConfig = {
   slug: 'users',
-  auth: true,
+  // Logins last 30 days; Pace HQ renews them while it's open (refresh-token), so people stay signed in.
+  auth: { tokenExpiration: 60 * 60 * 24 * 30 },
   admin: {
     group: 'Settings',
     useAsTitle: 'name',

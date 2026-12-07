@@ -101,6 +101,12 @@ const ids = (v: unknown) => (Array.isArray(v) ? v.map(String) : [])
 export function canWrite(user: HqUser, docs: Docs, path: string, after: Json | null): boolean {
   const p = parsePath(path)
   if (!p) return false
+  const before0 = docs.get(path)?.data ?? null
+  // Kill List: only the people a to-do is for may check it off or reopen it (anyone, if it's for no one). Owners too.
+  if (p.col === 'kill' && before0 && after && !!before0.done !== !!after.done) {
+    const who = (Array.isArray(before0.who) ? before0.who : [before0.who]).filter(Boolean).map(String)
+    if (who.length && !who.includes(seatOf(user, docs) ?? '')) return false
+  }
   if (isOwner(user)) return true
   const uid = String(user.id)
   const before = docs.get(path)?.data ?? null
@@ -127,7 +133,7 @@ export function canWrite(user: HqUser, docs: Docs, path: string, after: Json | n
       return ids(before.who).includes(seat) && JSON.stringify(ids(before.who)) === JSON.stringify(ids(after.who))
     }
     case 'kill':
-      // The Kill List: any teammate with a seat adds, checks off and deletes items.
+      // The Kill List: any teammate with a seat adds and deletes items; checking off is limited above.
       return true
     case 'reports':
       return can('reports')
