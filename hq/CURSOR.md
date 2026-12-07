@@ -139,11 +139,23 @@ A pill under the sidebar logo picks a teammate (`UI.scope`, kept in localStorage
 
 ## Kill List
 
-The page above Board (`#kill`): a shared team to-do list. Docs are `kill/{id}` = `{ text, who (team id or empty), by, at, done, doneAt, doneBy }`. Anyone with a team seat can add, check off, delete and clear, whatever their role (`canWrite` case `kill`; the app gates it with the `seat` need). Accounts without a seat are refused.
+The page above Board (`#kill`): a shared team to-do list. Docs are `kill/{id}` = `{ text, who (list of team ids; older items hold one id as a string, read through kWho), by, at, done, doneAt, doneBy }`. Anyone with a team seat can add, check off, delete and clear, whatever their role (`canWrite` case `kill`; the app gates it with the `seat` need). Accounts without a seat are refused.
 
 ## Email invites
 
 `src/lib/hq-mail.ts` sends through Resend's REST API when `RESEND_API_KEY` and `HQ_MAIL_FROM` are set (server env, the sender on a domain verified in Resend). Invite tokens are 32 random bytes; only their SHA-256 is stored, in hq-docs at `invite/<hash>` with `col: 'secret'`, so the workspace never loads them. A newer link for the same email replaces the old one, using it deletes it, and expired ones are deleted when tried. `/hq/welcome` (`hq/welcome.html`) reads the token, `POST /hq/api/invite/accept` sets the password (Team logins only, never admin ones), then the page signs in through `/api/users/login`.
+
+## Date ranges
+
+The Overview and client pages each have a range picker (`period('ov')`, `period('cl')`, kept in localStorage `pacehq.range`): last 7/14/30/90 days, month to date, last month, custom. Ranges end yesterday and compare with the same number of days before (last month with the month before). `kpP`, `seriesP` and `rollupP` index the daily arrays by date; `gapNote` says when the synced numbers don't cover the range. Windsor and Klaviyo syncs keep 180 days (`WDAYS`).
+
+## Client Integrations and Meta ads tabs
+
+Client pages have an Integrations tab (Meta, Google, Pinterest through Windsor: connected, mapped but not synced, ID not found, or missing; Klaviyo from `linked` on `GET /hq/api/klaviyo`; TikTok and YouTube have no sync yet). Clients with a Meta account ID get a Meta ads tab: `GET /hq/api/meta?client&from&to` (perf permission) pulls ad sets and ads from Windsor's facebook connector, using the purchase and revenue fields set on the Integrations page, plus a thumbnail and preview link field when Windsor offers one. Cached 10 minutes per client and range.
+
+## Scheduled report emails
+
+`reports/{id}` = `{ client, name, cadence (weekly|monthly|quarterly|yearly), next, to[], sections[], note, tz, on, lastSent, history[] }`. `netlify/functions/hq-reports.mts` runs hourly and calls `/hq/api/reports/run` with a token derived from PAYLOAD_SECRET. `src/lib/hq-reports.ts` sends every switched-on report whose `next` has come, once it's 8am in its `tz`: weekly covers the 7 days before the send date, the others the previous calendar month, quarter or year, each against the period before. Numbers come fresh from Windsor and Klaviyo for exactly that period (synced numbers if a platform fails and they cover it; otherwise the send fails, is recorded on the report, and retries next hour). A sent report moves `next` on one cadence. Replies go to the account lead. The Reports page has Preview (the real email, nothing sent) and Send now (doesn't move the schedule) through `POST /hq/api/reports`.
 
 ## Next steps
 

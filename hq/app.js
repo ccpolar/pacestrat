@@ -144,6 +144,49 @@ function pacing(cid) {
 }
 const range = (m, n) => fD(iso(addD(mEnd(m), -n + 1))) + ' to ' + fD(iso(mEnd(m)));
 
+/* Date ranges for the Overview ('ov') and client pages ('cl'). Synced numbers run to
+   yesterday. Each range is compared with the same number of days just before it;
+   last month is compared with the month before. */
+const RANGES = { '7': 'Last 7 days', '14': 'Last 14 days', '30': 'Last 30 days', '90': 'Last 90 days', mtd: 'Month to date', lm: 'Last month', custom: 'Custom range' };
+try { UI.rng = JSON.parse(localStorage.getItem('pacehq.range') || '{}') || {}; } catch (e) { UI.rng = {}; }
+function period(scope) {
+  const r = UI.rng[scope] || {}, k = RANGES[r.k] ? r.k : '30', t = pd(TODAY()), y = addD(t, -1);
+  let from, to = y, pfrom, pto;
+  if (k === 'mtd') from = new Date(y.getFullYear(), y.getMonth(), 1);
+  else if (k === 'lm') { from = new Date(t.getFullYear(), t.getMonth() - 1, 1); to = new Date(t.getFullYear(), t.getMonth(), 0); pfrom = new Date(t.getFullYear(), t.getMonth() - 2, 1); pto = addD(from, -1); }
+  else if (k === 'custom') { let a = isDate(r.from) ? pd(r.from) : addD(y, -29), b = isDate(r.to) ? pd(r.to) : y; if (a > b) [a, b] = [b, a]; from = a; to = b; if ((to - from) / 864e5 > 365) from = addD(to, -365); }
+  else from = addD(y, -(+k - 1));
+  const n = Math.round((to - from) / 864e5) + 1;
+  if (!pto) { pto = addD(from, -1); pfrom = addD(pto, -(n - 1)); }
+  return { k, scope, n, from: iso(from), to: iso(to), pfrom: iso(pfrom), pto: iso(pto), max: iso(y), vs: k === 'lm' ? 'the month before' : `prior ${n} day${n === 1 ? '' : 's'}`,
+    label: k === 'custom' || k === 'mtd' ? fD(iso(from)) + ' – ' + fD(iso(to)) : RANGES[k] };
+}
+const mIdx = (m, s) => Math.round((pd(s) - pd(m.start)) / 864e5);
+const kpP = (cid, P, only) => { const m = M(cid); if (!m) return null; return { cur: sumRange(m, mIdx(m, P.from), mIdx(m, P.to), only), prev: sumRange(m, mIdx(m, P.pfrom), mIdx(m, P.pto), only), m }; };
+const seriesP = (m, key, P, only) => { const a = mIdx(m, P.from); return Array.from({ length: P.n }, (_, j) => { let t = 0; for (const [k, v] of Object.entries(m.ch)) if (inCh(only, k)) t += +arr(v[key])[a + j] || 0; return t; }); };
+const datesP = P => Array.from({ length: P.n }, (_, j) => iso(addD(pd(P.from), j)));
+function rollupP(P) {
+  const ids = clientList().map(c => c.id).filter(M); if (!ids.length) return null;
+  const z = () => ({ s: 0, r: 0, pr: 0, o: 0 }), cur = z(), prev = z(), spendD = Array(P.n).fill(0), revD = Array(P.n).fill(0);
+  ids.forEach(id => { const k = kpP(id, P); for (const f of ['s', 'r', 'pr', 'o']) { cur[f] += k.cur[f]; prev[f] += k.prev[f]; }
+    seriesP(k.m, 's', P).forEach((v, i) => spendD[i] += v); seriesP(k.m, 'r', P).forEach((v, i) => revD[i] += v); });
+  for (const t of [cur, prev]) { t.roas = t.s ? t.pr / t.s : 0; t.cpa = t.o ? t.s / t.o : 0; }
+  return { cur, prev, spendD, revD, n: P.n, count: ids.length };
+}
+/* Says so when the synced numbers don't reach the whole range or its comparison. */
+function gapNote(ids, P) {
+  const ms = [].concat(ids).map(M).filter(Boolean); if (!ms.length) return '';
+  const first = ms.map(m => m.start).sort()[0], last = ms.map(m => iso(mEnd(m))).sort().pop(), long = { month: 'short', day: 'numeric', year: 'numeric' };
+  const bits = [];
+  if (P.from < first) bits.push(`Numbers start ${fD(first, long)}, so earlier days count as zero.`);
+  else if (P.pfrom < first) bits.push(`The comparison period starts before the numbers do (${fD(first, long)}), so the changes shown are rough.`);
+  if (P.to > last) bits.push(`Numbers run to ${fD(last, long)}. Sync in Integrations for newer days.`);
+  return bits.length ? `<p class="gap">${bits.join(' ')}</p>` : '';
+}
+const rangeBar = P => `<span class="rng"><select class="pill" data-c="rng" data-s="${P.scope}" aria-label="Date range">${opts(RANGES, P.k)}</select>${P.k === 'custom'
+  ? `<input class="in" type="date" data-c="rngD" data-s="${P.scope}" data-e="from" value="${P.from}" max="${P.max}" aria-label="From"><span>to</span><input class="in" type="date" data-c="rngD" data-s="${P.scope}" data-e="to" value="${P.to}" max="${P.max}" aria-label="To">`
+  : `<small>${fD(P.from)} – ${fD(P.to, { month: 'short', day: 'numeric', year: 'numeric' })}</small>`}</span>`;
+
 /* What needs attention for one client. The Overview shows the first four kinds for every client;
    the client page's own tab (full) adds its assignments, reports, onboarding, data and channels. */
 function clientAlerts(c, full) {
@@ -195,7 +238,7 @@ function lineChart(key, dates, series, H = 250) {
   CHARTS[key] = { W, H, L, R, T, B, n, dates, series, x, y };
   let g = '';
   for (let i = 0; i <= 4; i++) { const v = max * i / 4; g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#171717" stroke-opacity="${i ? .07 : .25}"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${v >= 1000 ? '$' + +(v / 1000).toFixed(1) + 'K' : '$' + v}</text>`; }
-  for (let i = 0; i < n; i += 7) g += `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${fD(dates[i])}</text>`;
+  for (let i = 0, st = n > 60 ? Math.ceil(n / 8) : 7; i < n; i += st) g += `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${fD(dates[i])}</text>`;
   const ends = series.map(s => y(s.vals[n - 1])); if (series.length === 2 && Math.abs(ends[0] - ends[1]) < 14) { const up = ends[0] < ends[1] ? 0 : 1; ends[up] -= 7; ends[1 - up] += 7; }
   series.forEach((s, k) => {
     const d = s.vals.map((v, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1)).join('');
@@ -309,7 +352,7 @@ function appChrome(here) {
   document.title = lab && UI.route !== 'overview' ? lab + ' · Pace HQ' : 'Pace HQ';
   // The app icon shows what's yours to do: your open Kill List items plus your assignments due today or late.
   if (!navigator.setAppBadge || !UI.loaded) return;
-  const mid = meId(), n = !mid ? 0 : killOpen().filter(k => k.who === mid).length + withId('tasks').filter(t => t.status !== 'done' && isDate(t.date) && t.date <= TODAY() && arr(t.who).includes(mid)).length;
+  const mid = meId(), n = !mid ? 0 : killOpen().filter(k => kWho(k).includes(mid)).length + withId('tasks').filter(t => t.status !== 'done' && isDate(t.date) && t.date <= TODAY() && arr(t.who).includes(mid)).length;
   if (n !== appChrome.n) { appChrome.n = n; (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); }
 }
 /* ── Updates: a window left open (the desktop app often is) learns about a new deploy ──
@@ -390,7 +433,7 @@ ACT.clearExamples = () => isOwner() && confirmBox('Clear the example workspace?'
 const NEED = { newtask: 'tasks', newclient: 'clients', editclient: 'clients', delClient: 'removeClients', newasset: 'assets', newcontact: 'clients', newlink: 'clients',
   delItem: el => el.dataset.k === 'assets' ? 'assets' : 'clients', newreport: 'reports', editreport: 'reports', delReport: 'reports', report: 'perf', aiSummary: 'ai', ask: 'ai',
   newmember: 'owner', editmember: 'owner', delMember: 'owner', newrole: 'owner', editrole: 'owner', delRole: 'owner', approveClaim: 'owner', declineClaim: 'owner', clearExamples: 'owner',
-  brief: 'clients', cnote: 'clients', acct: 'clients', onb: 'clients', intStep: 'integrations', wLoad: 'integrations', wSync: 'integrations', wMap: 'integrations', wField: 'integrations', intNote: 'integrations', intStatus: 'integrations', repOn: 'reports', kill: 'seat', killDone: 'seat', killDel: 'seat', killClear: 'seat', install: '', reloadApp: '', rolePerm: 'owner', setRole: 'owner', inviteInfo: 'owner', makeLogin: 'owner',
+  brief: 'clients', cnote: 'clients', acct: 'clients', onb: 'clients', intStep: 'integrations', wLoad: 'integrations', wSync: 'integrations', wMap: 'integrations', wField: 'integrations', intNote: 'integrations', intStatus: 'integrations', repOn: 'reports', repSend: 'reports', repMail: 'reports', repClient: 'reports', repCad: 'reports', killWho: 'seat', adSort: 'perf', adAll: 'perf', adFresh: 'perf', kill: 'seat', killDone: 'seat', killDel: 'seat', killClear: 'seat', install: '', reloadApp: '', rolePerm: 'owner', setRole: 'owner', inviteInfo: 'owner', makeLogin: 'owner',
   client: 'clients', asset: 'assets', contact: 'clients', link: 'clients', member: 'owner', role: 'owner' };
 const allowed = (key, el) => { let n = NEED[key]; if (typeof n === 'function') n = n(el); return !n || (n === 'owner' ? isOwner() : n === 'seat' ? isOwner() || !!meId() : can(n)); };
 document.addEventListener('click', e => { const el = e.target.closest('[data-a]'); if (!el) return; const fn = ACT[el.dataset.a]; if (fn) { if (el.tagName === 'A' && el.getAttribute('href') === '#') e.preventDefault(); if (!allowed(el.dataset.a, el)) return el.dataset.a === 'newtask' && e.target.closest('.day') ? null : toast(NOPE); fn(el, e); } });
@@ -422,25 +465,25 @@ VIEWS.overview = () => {
   const now = new Date(), t = TODAY(), open = taskList().filter(x => x.status !== 'done'), P = can('perf'), $$m = can('money');
   if (!Object.keys(S.clients).length && !open.length) return sec('Overview', '01') + `<div class="head"><div><h1>The table is open. <span class="dim">Seat your first client.</span></h1><p class="sublead">Add a client to give it a hub for assets, info and links, then put the team on the calendar.</p></div><div class="row">${can('clients') ? '<button class="btn plus" data-a="newclient">New client</button>' : ''}${isOwner() ? '<button class="btn plus" data-a="newmember">Add teammate</button>' : ''}</div></div>`;
   const due = open.filter(x => x.date === t), late = open.filter(isLate), wkEnd = iso(addD(monday(now), 6)), week = open.filter(x => x.date > t && x.date <= wkEnd);
-  const gate = { Pacing: $$m, ROAS: P, Goal: P, Setup: can('clients'), Report: P }, al = alerts().filter(a => gate[a.tag] !== false), ru = P ? rollup() : null;
+  const gate = { Pacing: $$m, ROAS: P, Goal: P, Setup: can('clients'), Report: P }, al = alerts().filter(a => gate[a.tag] !== false), PR = period('ov'), ru = P ? rollupP(PR) : null;
   const off = $$m ? clientList().filter(c => { const p = pacing(c.id); return p && p.off; }).length : 0;
   const bits = [`${due.length} due today`]; if (late.length) bits.push(`${late.length} overdue`); if ($$m) bits.push(off ? `${off} account${off > 1 ? 's' : ''} off pace` : 'every account on pace');
-  const tile = (label, val, d, sp) => `<div class="card kpi"><h3>${label}</h3><div class="v num">${val}</div><div class="foot"><span>${d} vs prior ${ru.n} days</span>${sp}</div></div>`;
+  const tile = (label, val, d, sp) => `<div class="card kpi"><h3>${label}</h3><div class="v num">${val}</div><div class="foot"><span>${d} vs ${PR.vs}</span>${sp}</div></div>`;
   const kpis = !P ? '' : ru ? `<div class="grid g4" style="margin-bottom:12px">${tile('Ad spend', big$(ru.cur.s), delta(ru.cur.s, ru.prev.s), spark(ru.spendD))}${tile('Attributed revenue', big$(ru.cur.r), delta(ru.cur.r, ru.prev.r), spark(ru.revD))}${tile('Blended ROAS', ru.cur.roas.toFixed(2) + '<s>x</s>', delta(ru.cur.roas, ru.prev.roas), spark(ru.revD.map((v, i) => ru.spendD[i] ? v / ru.spendD[i] : 0)))}${tile('Cost per purchase', money(ru.cur.cpa), delta(ru.cur.cpa, ru.prev.cpa, true), '')}</div>`
     : `<div class="empty" style="margin-bottom:12px"><b>No performance data yet</b>Numbers appear here once ad accounts are connected in Integrations.</div>`;
   const wk0 = iso(monday(now)), wkN = Object.fromEntries(teamList().map(m => [m.id, open.filter(x => x.date >= wk0 && x.date <= wkEnd && arr(x.who).includes(m.id)).length])), top = Math.max(1, ...Object.values(wkN));
   const load = teamList().map(m => { const n = wkN[m.id]; return `<div class="li">${av(m.id)}<span class="t"><b>${esc(m.name)}</b><small>${esc(m.role || '')}</small></span><span style="width:34%"><div class="bar"><i style="width:${n / top * 100}%"></i></div></span><span class="num" style="width:28px;text-align:right">${n}</span></div>`; }).join('');
   const mid = meId(), myOpen = mid ? open.filter(x => arr(x.who).includes(mid)) : [];
   const rows = clientList().map(c => {
-    const k = P && kp(c.id, 30), p = $$m && pacing(c.id), nx = open.find(x => x.client === c.id && x.date >= t), g = k && c.goalRoas ? k.cur.roas >= c.goalRoas : null, st = CSTAT[c.status] || CSTAT.active;
+    const k = P && kpP(c.id, PR), p = $$m && pacing(c.id), nx = open.find(x => x.client === c.id && x.date >= t), g = k && c.goalRoas ? k.cur.roas >= c.goalRoas : null, st = CSTAT[c.status] || CSTAT.active;
     return `<tr class="go" data-a="go" data-h="#client-${c.id}"><td><b>${esc(c.name)}</b><br><small style="color:var(--muted)">${esc(c.industry || '')}</small></td><td>${av(c.lead)}</td>`
       + (P ? `<td class="r num">${k ? s$(k.cur.s) : '–'}</td><td class="r num">${k ? s$(k.cur.r) : '–'}</td><td class="r num">${k ? k.cur.roas.toFixed(2) : '–'}</td><td>${g === null ? `<span class="st ${st[1]}">${st[0]}</span>` : `<span class="st ${g ? 'good' : 'crit'}">${g ? 'On goal' : 'Below'} ${(+c.goalRoas).toFixed(1)}</span>`}</td>` : `<td><span class="st ${st[1]}">${st[0]}</span></td>`)
       + ($$m ? `<td style="min-width:150px">${p ? pacingBar(p) + `<small style="color:var(--muted)">${s$(p.mtd)} of ${s$(p.budget)}</small>` : '<small style="color:var(--muted)">No budget data</small>'}</td>` : '')
       + `<td>${nx ? `<b>${esc(nx.title)}</b><br><small style="color:var(--muted)">${rel(nx.date)}</small>` : '<small style="color:var(--muted)">Nothing scheduled</small>'}</td></tr>`;
   }).join('');
   const heads = '<th>Client</th><th>Lead</th>' + (P ? '<th class="r">Spend</th><th class="r">Revenue</th><th class="r">ROAS</th><th>Goal</th>' : '<th>Status</th>') + ($$m ? '<th>Budget pace, month to date</th>' : '') + '<th>Next up</th>';
-  return sec('Overview', '01', ru ? dataTag(clientList().map(c => c.id).filter(id => S.metrics[id])) : '') + `<div class="head"><div><h1>${now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}. <span class="dim">${bits.join(', ')}.</span></h1></div><div class="row">${can('tasks') ? '<button class="btn plus" data-a="newtask">New assignment</button>' : ''}</div></div>
-  ${kpis}
+  return sec('Overview', '01', ru ? dataTag(clientList().map(c => c.id).filter(id => S.metrics[id])) : '') + `<div class="head"><div><h1>${now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}. <span class="dim">${bits.join(', ')}.</span></h1></div><div class="row">${P ? rangeBar(PR) : ''}${can('tasks') ? '<button class="btn plus" data-a="newtask">New assignment</button>' : ''}</div></div>
+  ${ru ? gapNote(clientList().map(c => c.id), PR) : ''}${kpis}
   <div class="grid g21"><div class="card">${mid && !can('tasks') ? `<h3>On your plate <span>${myOpen.length}</span></h3><div class="list" style="margin-bottom:22px">${myOpen.slice(0, 6).map(x => taskRow(x)).join('') || '<div class="empty">Nothing assigned to you.</div>'}</div>` : ''}<h3>Today <span>${due.length + late.length}</span></h3><div class="list">${[...late, ...due].map(x => taskRow(x)).join('') || '<div class="empty">Nothing due today.</div>'}</div>
     ${week.length ? `<h3 style="margin-top:22px">Rest of this week <span>${week.length}</span></h3><div class="list">${week.slice(0, 7).map(x => taskRow(x)).join('')}</div>${week.length > 7 ? `<a class="pill sm" style="margin-top:10px" href="#calendar">${week.length - 7} more on the calendar</a>` : ''}` : ''}</div>
   <div class="stack"><div class="card dark"><h3>Needs attention <span>${al.length}</span></h3>${al.slice(0, 7).map(a => `<button class="alert" data-a="go" data-h="${a.href}"><i class="${a.lvl}">${a.tag}</i><span>${esc(a.title)}<small>${esc(a.sub)}</small></span></button>`).join('') || '<p style="color:var(--grey)">All clear. Nothing needs attention.</p>'}</div>
@@ -578,30 +621,40 @@ document.addEventListener('click', e => {
 /* ── Kill List: quick to-dos anyone on the team adds and checks off ─── */
 const killAgo = ts => { const t = Date.parse(ts); if (!t) return ''; const d = Math.round((pd(TODAY()) - pd(iso(new Date(t)))) / 864e5); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d < 7 ? d + ' days ago' : 'on ' + fD(iso(new Date(t))); };
 const killOpen = () => withId('kill').filter(k => !k.done);
+// Who a to-do is for: a list now; older items saved one id as a string.
+const kWho = k => (Array.isArray(k.who) ? k.who : [k.who]).filter(x => x && S.team[x]);
 VIEWS.kill = () => {
-  const mid = meId(), f = UI.killWho || '', inF = k => !f || k.who === f;
+  const mid = meId(), f = UI.killWho || '', inF = k => !f || kWho(k).includes(f);
   const open = killOpen().filter(inF).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
   const done = withId('kill').filter(k => k.done && inF(k)).sort((a, b) => String(b.doneAt || '').localeCompare(String(a.doneAt || '')));
   const by = (id, pre) => tname(id) ? `${pre} ${esc(tname(id).split(' ')[0])} ` : pre + ' ';
   const row = k => `<div class="kl-row${k.done ? ' done' : ''}"><label class="kl-chk"><input type="checkbox" data-c="killDone" data-id="${k.id}" ${k.done ? 'checked' : ''} aria-label="${k.done ? 'Not done yet' : 'Done'}: ${esc(k.text)}"><i aria-hidden="true"></i></label>
-    <div class="kl-t"><span>${esc(k.text)}</span><small>${k.done ? by(k.doneBy, 'Killed by') + killAgo(k.doneAt) : by(k.by, 'Added by') + killAgo(k.at)}${k.who && S.team[k.who] ? ` · for ${esc(tname(k.who).split(' ')[0])}` : ''}</small></div>
-    ${k.who ? av(k.who) : ''}<button class="icon kl-x" data-a="killDel" data-id="${k.id}" aria-label="Delete: ${esc(k.text)}">×</button></div>`;
+    <div class="kl-t"><span>${esc(k.text)}</span><small>${k.done ? by(k.doneBy, 'Killed by') + killAgo(k.doneAt) : by(k.by, 'Added by') + killAgo(k.at)}${kWho(k).length ? ` · for ${esc(kWho(k).map(x => tname(x).split(' ')[0]).join(', '))}` : ''}</small></div>
+    ${kWho(k).length ? avs(kWho(k)) : ''}<button class="icon kl-x" data-a="killDel" data-id="${k.id}" aria-label="Delete: ${esc(k.text)}">×</button></div>`;
   const shown = UI.killAll ? done : done.slice(0, 15);
   return sec('Kill List', '04') + `<div class="head"><h1>${open.length ? `${open.length} to kill.` : 'Nothing left.'} <span class="dim">${open.length ? 'Add it, do it, check it off.' : 'Add the next thing to knock out.'}</span></h1><div class="row"><select class="pill" id="k-who" data-c="killF" aria-label="Show whose">${opts(teamMap(), f, 'Everyone')}</select></div></div>
-  <form class="kl-add" data-f="kill" autocomplete="off"><input class="in" id="kl-text" name="text" maxlength="200" placeholder="What needs killing?" aria-label="New to-do" required><select class="in" id="kl-who" name="who" aria-label="Whose is it">${opts(teamMap(), f || mid || '', 'Anyone')}</select><button class="btn plus">Add</button></form>
+  <form class="kl-add" data-f="kill" autocomplete="off"><input class="in" id="kl-text" name="text" maxlength="200" placeholder="What needs killing?" aria-label="New to-do" required>${killWhoPick([f || mid].filter(x => x && S.team[x]))}<button class="btn plus">Add</button></form>
   <div class="kl-list">${open.map(row).join('') || `<div class="empty"><b>${f ? 'Nothing open for ' + esc(tname(f).split(' ')[0] || 'them') : 'All clear'}</b>Type a to-do above and press Enter.</div>`}</div>
   ${done.length ? sec('Killed', '', `<span>${done.length}</span>`, 'sub') + `<div class="kl-list">${shown.map(row).join('')}</div><div class="row" style="justify-content:space-between;margin-top:12px">${done.length > shown.length ? `<button class="pill" data-a="killAll">Show all ${done.length}</button>` : '<span></span>'}<button class="pill bare" data-a="killClear">Clear killed</button></div>` : ''}`;
 };
 CHG.killF = el => { UI.killWho = el.value; render(true); };
+const saveRng = () => { try { localStorage.setItem('pacehq.range', JSON.stringify(UI.rng)); } catch (e) {} };
+CHG.rng = el => { const s = el.dataset.s, P = period(s); UI.rng[s] = { k: el.value, from: P.from, to: P.to }; saveRng(); render(true); };
+CHG.rngD = el => { if (!isDate(el.value)) return; const s = el.dataset.s; UI.rng[s] = { ...(UI.rng[s] || {}), k: 'custom', [el.dataset.e]: el.value }; saveRng(); render(true); };
 FORMS.kill = (v, f) => {
   const text = String(v.text || '').trim().slice(0, 200); if (!text) return;
-  const mid = meId(); persist('kill', uid(), { text, who: S.team[v.who] ? v.who : '', by: mid || '', at: new Date().toISOString(), done: false });
+  const mid = meId(); persist('kill', uid(), { text, who: picked(f, 'who').filter(x => S.team[x]), by: mid || '', at: new Date().toISOString(), done: false });
   setTimeout(() => { const i = $('#kl-text'); if (i) { i.value = ''; i.focus(); } }, 30);
 };
 CHG.killDone = el => { const mid = meId(); edit('kill', el.dataset.id, d => { d.done = el.checked; if (el.checked) { d.doneAt = new Date().toISOString(); d.doneBy = mid || ''; } else { delete d.doneAt; delete d.doneBy; } }); };
 ACT.killDel = el => persist('kill', el.dataset.id, null);
+/* The add form's "for whom": a dropdown of checkboxes, so a to-do can be for several people. */
+const killWhoLabel = ids => !ids.length ? 'Anyone' : ids.length === 1 ? tname(ids[0]).split(' ')[0] : ids.length === 2 ? ids.map(x => tname(x).split(' ')[0]).join(' & ') : ids.length + ' people';
+const killWhoPick = sel => `<details class="kl-who"><summary class="in" aria-label="Who it's for">${esc(killWhoLabel(sel))}</summary><div class="kl-menu">${teamList().map(m => `<label><input type="checkbox" name="who" value="${m.id}" data-c="killWho" ${sel.includes(m.id) ? 'checked' : ''}>${av(m.id)}<span>${esc(m.name)}</span></label>`).join('')}</div></details>`;
+CHG.killWho = el => { const f = el.closest('form'), s = f && $('.kl-who summary', f); if (s) s.textContent = killWhoLabel(picked(f, 'who').filter(x => S.team[x])); };
+document.addEventListener('click', e => { const d = $('.kl-who[open]'); if (d && !d.contains(e.target)) d.open = false; });
 ACT.killAll = () => { UI.killAll = true; render(true); };
-ACT.killClear = () => { const f = UI.killWho || '', ids = withId('kill').filter(k => k.done && (!f || k.who === f)).map(k => k.id);
+ACT.killClear = () => { const f = UI.killWho || '', ids = withId('kill').filter(k => k.done && (!f || kWho(k).includes(f))).map(k => k.id);
   confirmBox('Clear ' + ids.length + ' killed item' + (ids.length === 1 ? '' : 's') + '?', 'They\'re removed for everyone. Open to-dos stay.', 'Clear', async () => { for (const id of ids) { await persist('kill', id, null, true); } render(true); toast('Cleared.'); }); };
 
 /* ── Clients ────────────────────────────────────────────────────────── */
@@ -659,7 +712,7 @@ VIEWS.client = () => {
   if (!c) return sec('Clients', '03') + `<div class="empty"><b>That client isn't here</b>It may have been removed. <a href="#clients">Back to all clients</a></div>`;
   const st = CSTAT[c.status] || CSTAT.active, tasks = taskList().filter(x => x.client === id), openT = tasks.filter(x => x.status !== 'done');
   const al = clientAlerts({ ...c, id }, true).filter(a => ALERT_GATE()[a.tag] !== false);
-  const tabs = { ...(can('perf') ? { performance: ['Performance', ''] } : {}), attention: ['Needs attention', al.length || ''], assets: ['Assets', arr(c.assets).length], info: ['Info', ''], links: ['Links', arr(c.links).length], work: ['Work', openT.length] };
+  const tabs = { ...(can('perf') ? { performance: ['Performance', ''] } : {}), ...(can('perf') && String((c.accounts || {}).meta || '').trim() ? { ads: ['Meta ads', ''] } : {}), attention: ['Needs attention', al.length || ''], assets: ['Assets', arr(c.assets).length], info: ['Info', ''], links: ['Links', arr(c.links).length], integrations: ['Integrations', ''], work: ['Work', openT.length] };
   const tab = tabs[UI.tab] ? UI.tab : Object.keys(tabs)[0];
   return sec('Client hub', '03', `<span class="st ${st[1]}">${st[0]}</span>`) + `<a class="crumb" href="#clients">← All clients</a>
   <div class="head"><div><h1>${esc(c.name)} <span class="dim">${esc(c.industry || '')}</span></h1><div class="row" style="margin-top:12px">${chPills(c, id)}<span style="color:var(--muted);font-size:13px">${c.since ? 'Since ' + fD(c.since + '-01', { month: 'short', year: 'numeric' }) : ''}</span>${avs([c.lead, ...arr(c.team).filter(x => x !== c.lead)])}</div></div>
@@ -693,25 +746,89 @@ const CT = {};
 CT.attention = (c, id, al) => `<div class="grid g2 attn"><div class="card dark"><h3>Needs attention <span>${al.length}</span></h3>${al.map(alertBtn).join('') || `<p style="color:var(--grey)">All clear. Nothing needs attention for ${esc(c.name)}.</p>`}</div>
   <div class="card"><h3>What shows here</h3><p style="color:var(--muted);font-size:13.5px;line-height:1.55">Overdue and upcoming assignments, budget pace, a week-over-week ROAS drop of more than 12%, the ROAS goal, reports due in the next two days, onboarding steps, account IDs still to map, numbers that are out of date or still sample, and any channel that spent this week without an order. The pacing, ROAS, goal and account items also show on the Overview.</p></div></div>`;
 CT.performance = (c, id) => {
-  const sel = chSel(id), k = kp(id, 30, sel), p = can('money') && pacing(id);
+  const sel = chSel(id), PR = period('cl'), k = kpP(id, PR, sel), p = can('money') && pacing(id);
   if (!k) return `<div class="empty"><b>No performance data yet</b>Map this client's account IDs in Info, then connect the platforms in <a href="#integrations">Integrations</a>.</div>`;
-  const m = k.m, dates = Array.from({ length: 30 }, (_, j) => iso(addD(pd(m.start), m.days - 30 + j))), g = c.goalRoas ? k.cur.roas >= c.goalRoas : null;
+  const m = k.m, dates = datesP(PR), A = mIdx(m, PR.from), Z = mIdx(m, PR.to), pA = mIdx(m, PR.pfrom), pZ = mIdx(m, PR.pto), g = c.goalRoas ? k.cur.roas >= c.goalRoas : null;
   // Owned channels (Klaviyo) have no spend: show what email earns instead of ROAS
   const owned = sel.length > 0 && sel.every(ch => OWNED.includes(ch));
   const ownSum = (a, b) => { let o = 0; for (const [ch, v] of Object.entries(m.ch)) if (inCh(sel, ch)) for (let i = Math.max(0, a); i <= b; i++) o += +arr(v.o)[i] || 0; return { o }; };
-  const ow = owned && { cur: ownSum(m.days - 30, m.days - 1), prev: ownSum(m.days - 60, m.days - 31) };
-  const allR = owned && { cur: sumRange(m, m.days - 30, m.days - 1).r, prev: sumRange(m, m.days - 60, m.days - 31).r };
-  const tile = (l, v, d) => `<div class="card kpi"><h3>${l}</h3><div class="v num">${v}</div><div class="foot"><span>${d} vs prior 30 days</span></div></div>`;
-  const tot = k.cur.s || 1, chRows = Object.keys(m.ch).filter(ch => inCh(sel, ch)).map(ch => ({ ch, ...sumRange(m, m.days - 30, m.days - 1, ch) })).sort((a, b) => b.s - a.s || b.r - a.r).map(r => `<tr><td><b>${esc(CHN[r.ch] || r.ch)}</b></td><td class="r num">${r.s ? money(r.s) : '–'}</td><td style="width:22%">${r.s ? `<div class="bar"><i style="width:${(r.s / tot * 100).toFixed(1)}%"></i></div>` : '<small style="color:var(--muted)">Owned channel</small>'}</td><td class="r num">${money(r.r)}</td><td class="r num">${r.s ? r.roas.toFixed(2) : '–'}</td><td class="r num">${r.s ? money(r.cpa) : '–'}</td></tr>`).join('');
-  return `<div class="row" style="margin-bottom:12px;justify-content:space-between"><span style="color:var(--muted);font-size:13px">${range(m, 30)}${sel.length ? ` · <b style="color:var(--ink);font-weight:500">${esc(sel.map(ch => CHN[ch] || ch).join(' + '))} only</b> · <a href="#" data-a="chf" data-id="${id}" data-ch="">Show all channels</a>` : ''}</span>${dataTag(id)}</div>
+  const ow = owned && { cur: ownSum(A, Z), prev: ownSum(pA, pZ) };
+  const allR = owned && { cur: sumRange(m, A, Z).r, prev: sumRange(m, pA, pZ).r };
+  const tile = (l, v, d) => `<div class="card kpi"><h3>${l}</h3><div class="v num">${v}</div><div class="foot"><span>${d} vs ${PR.vs}</span></div></div>`;
+  const tot = k.cur.s || 1, chRows = Object.keys(m.ch).filter(ch => inCh(sel, ch)).map(ch => ({ ch, ...sumRange(m, A, Z, ch) })).sort((a, b) => b.s - a.s || b.r - a.r).map(r => `<tr><td><b>${esc(CHN[r.ch] || r.ch)}</b></td><td class="r num">${r.s ? money(r.s) : '–'}</td><td style="width:22%">${r.s ? `<div class="bar"><i style="width:${(r.s / tot * 100).toFixed(1)}%"></i></div>` : '<small style="color:var(--muted)">Owned channel</small>'}</td><td class="r num">${money(r.r)}</td><td class="r num">${r.s ? r.roas.toFixed(2) : '–'}</td><td class="r num">${r.s ? money(r.cpa) : '–'}</td></tr>`).join('');
+  return `<div class="row" style="margin-bottom:12px;justify-content:space-between"><span class="row" style="color:var(--muted);font-size:13px">${rangeBar(PR)}${sel.length ? ` · <b style="color:var(--ink);font-weight:500">${esc(sel.map(ch => CHN[ch] || ch).join(' + '))} only</b> · <a href="#" data-a="chf" data-id="${id}" data-ch="">Show all channels</a>` : ''}</span>${dataTag(id)}</div>${gapNote(id, PR)}
   <div class="grid g4">${owned ? `${tile('Attributed revenue', big$(k.cur.r), delta(k.cur.r, k.prev.r))}${tile('Orders', ow.cur.o.toLocaleString('en-US'), delta(ow.cur.o, ow.prev.o))}${tile('Revenue per order', money(ow.cur.o ? k.cur.r / ow.cur.o : 0), delta(ow.cur.o ? k.cur.r / ow.cur.o : 0, ow.prev.o ? k.prev.r / ow.prev.o : 0))}${tile('Share of revenue', (allR.cur ? k.cur.r / allR.cur * 100 : 0).toFixed(1) + '<s>%</s>', delta(allR.cur ? k.cur.r / allR.cur : 0, allR.prev ? k.prev.r / allR.prev : 0))}`
     : `${tile('Ad spend', big$(k.cur.s), delta(k.cur.s, k.prev.s))}${tile('Attributed revenue', big$(k.cur.r), delta(k.cur.r, k.prev.r))}${tile('ROAS', k.cur.roas.toFixed(2) + '<s>x</s>', delta(k.cur.roas, k.prev.roas))}${tile('Cost per purchase', money(k.cur.cpa), delta(k.cur.cpa, k.prev.cpa, true))}`}</div>
-  <div class="grid g21" style="margin-top:12px"><div class="card"><h3>Revenue${owned ? '' : ' and spend'} by day <span class="legend"><span><i style="background:#171717"></i>Revenue</span>${owned ? '' : '<span><i style="background:#EF4136"></i>Spend</span>'}</span></h3>${lineChart('c-' + id, dates, [{ name: 'Revenue', color: '#171717', vals: dailySeries(m, 'r', 30, sel) }, ...(owned ? [] : [{ name: 'Spend', color: '#EF4136', vals: dailySeries(m, 's', 30, sel) }])], 430)}</div>
+  <div class="grid g21" style="margin-top:12px"><div class="card"><h3>Revenue${owned ? '' : ' and spend'} by day <span class="legend"><span><i style="background:#171717"></i>Revenue</span>${owned ? '' : '<span><i style="background:#EF4136"></i>Spend</span>'}</span></h3>${lineChart('c-' + id, dates, [{ name: 'Revenue', color: '#171717', vals: seriesP(m, 'r', PR, sel) }, ...(owned ? [] : [{ name: 'Spend', color: '#EF4136', vals: seriesP(m, 's', PR, sel) }])], 430)}</div>
   <div class="stack">${p ? `<div class="card"><h3>Budget pace, ${p.e.toLocaleDateString('en-US', { month: 'long' })} <span class="st ${p.off ? 'warn' : 'good'}">${p.off ? (p.ratio > 1 ? 'Over pace' : 'Under pace') : 'On pace'}</span></h3><div class="kpi"><div class="v num" style="font-size:32px">${money(p.mtd)} <span style="color:var(--grey)">of ${s$(p.budget)}</span></div></div>${pacingBar(p)}<p style="color:var(--muted);font-size:12.5px;margin-top:10px">Day ${p.dom} of ${p.dim}. At this rate the month lands at ${money(p.proj)}, ${Math.abs((p.proj / p.budget - 1) * 100).toFixed(0)}% ${p.proj > p.budget ? 'over' : 'under'} budget.</p></div>` : ''}
-    ${owned ? '' : `<div class="card"><h3>ROAS goal ${g === null ? '' : `<span class="st ${g ? 'good' : 'crit'}">${g ? 'On goal' : 'Below goal'}</span>`}</h3><div class="kv"><dt>Goal</dt><dd class="num">${c.goalRoas ? (+c.goalRoas).toFixed(1) + 'x' : 'Not set'}</dd><dt>Last 30 days</dt><dd class="num">${k.cur.roas.toFixed(2)}x</dd><dt>Last 7 days</dt><dd class="num">${kp(id, 7, sel).cur.roas.toFixed(2)}x</dd></div></div>`}
+    ${owned ? '' : `<div class="card"><h3>ROAS goal ${g === null ? '' : `<span class="st ${g ? 'good' : 'crit'}">${g ? 'On goal' : 'Below goal'}</span>`}</h3><div class="kv"><dt>Goal</dt><dd class="num">${c.goalRoas ? (+c.goalRoas).toFixed(1) + 'x' : 'Not set'}</dd><dt>${esc(PR.label)}</dt><dd class="num">${k.cur.roas.toFixed(2)}x</dd><dt>Last 7 days</dt><dd class="num">${kp(id, 7, sel).cur.roas.toFixed(2)}x</dd></div></div>`}
     ${p && c.feePct ? `<div class="card dark"><h3>Performance fee, month to date</h3><div class="kpi"><div class="v num" style="font-size:32px">${money(p.rev * c.feePct / 100)}</div></div><p style="color:var(--grey);font-size:12.5px">${(+c.feePct)}% of ${money(p.rev)} in paid revenue. Estimate only, from the fee set in Edit client.</p></div>` : ''}</div></div>
   <div class="card tw" style="margin-top:12px"><h3>By channel</h3><table><thead><tr><th>Channel</th><th class="r">Spend</th><th>Share of spend</th><th class="r">Revenue</th><th class="r">ROAS</th><th class="r">Cost per purchase</th></tr></thead><tbody>${chRows}</tbody></table></div>`;
 };
+/* Which platforms feed this client's numbers, which are set up but not syncing, and which aren't connected. */
+CT.integrations = (c, id) => {
+  kLoad(); const m = S.metrics[id] || {}, src = m.example ? {} : m.source || {}, runs = arr(c.channels), acc = c.accounts || {};
+  const row = (ch, name, how, [label, cls], detail, act) => `<tr><td><b>${esc(name)}</b><br><small style="color:var(--muted)">${esc(how)}</small></td><td><span class="st ${cls}">${label}</span></td><td><small>${detail}</small></td><td class="r">${act || ''}</td></tr>`;
+  const synced = m.syncedAt && !m.example ? ' · synced ' + esc(ago(m.syncedAt)) : '';
+  const mapBtn = can('clients') ? '<button class="pill sm" data-a="tab" data-t="info">Map account ID</button>' : '';
+  const intBtn = '<a class="pill sm bare" href="#integrations">Integrations</a>';
+  const rows = [], on = [];
+  for (const [ch, con] of Object.entries(WCH)) {
+    const a = String(acc[ch] || '').trim(), name = WNAME[con];
+    let st, d, act;
+    if (a && src[ch] === 'windsor') { st = ['Connected', 'good']; d = 'Account ' + esc(a) + synced; act = intBtn; on.push(ch); }
+    else if (a && !wKnown(ch, a)) { st = ['Account not found', 'crit']; d = 'Account ' + esc(a) + ' isn’t in the accounts Windsor.ai can see. Check the ID or Windsor’s access.'; act = mapBtn; }
+    else if (a) { st = ['Mapped, not synced', 'warn']; d = 'Account ' + esc(a) + '. Sync Windsor.ai to pull its numbers.'; act = intBtn; }
+    else if (runs.includes(ch)) { st = ['Not connected', 'crit']; d = 'Ads run here, but no ad account ID is mapped, so its numbers are missing.'; act = mapBtn; }
+    else { st = ['Not connected', 'mute']; d = 'Not a channel for this client.'; act = mapBtn; }
+    rows.push(row(ch, name, 'Through Windsor.ai', st, d, act));
+  }
+  const kl = KUI.state === 'ready' ? (KUI.linked || []).includes(id) : null;
+  if (kl) on.push('klaviyo');
+  rows.push(row('klaviyo', 'Klaviyo', 'Own API key', kl === null ? [KUI.state === 'failed' ? 'Couldn’t check' : 'Checking', 'mute'] : kl ? ['Connected', 'good'] : runs.includes('klaviyo') ? ['Not connected', 'crit'] : ['Not connected', 'mute'],
+    kl ? 'Key saved' + (src.klaviyo === 'klaviyo' ? synced : '. Sync Klaviyo to pull its email and SMS revenue.') : kl === false ? (runs.includes('klaviyo') ? 'Email and SMS run here, but no Klaviyo key is saved.' : 'No Klaviyo key saved.') : '', intBtn));
+  for (const ch of ['tiktok', 'youtube']) rows.push(row(ch, CHN[ch], 'No sync yet', runs.includes(ch) ? ['Not connected', 'warn'] : ['Not connected', 'mute'], runs.includes(ch) ? 'Ads run here. Pace HQ can’t pull these numbers yet.' : 'Not a channel for this client.', ''));
+  const missing = [...Object.keys(WCH), 'klaviyo'].filter(ch => runs.includes(ch) && !on.includes(ch));
+  return `<div class="grid g3" style="margin-bottom:12px"><div class="card kpi"><h3>Connected</h3><div class="v num">${on.length}<s> of ${Object.keys(WCH).length + 1}</s></div><div class="foot"><span>${esc(on.map(ch => CHN[ch] || ch).join(', ') || 'None yet')}</span></div></div>
+    <div class="card kpi"><h3>Runs on, not connected</h3><div class="v num">${missing.length}</div><div class="foot"><span>${esc(missing.map(ch => CHN[ch] || ch).join(', ') || 'Nothing missing')}</span></div></div>
+    <div class="card kpi"><h3>Last sync</h3><div class="v num" style="font-size:28px">${m.syncedAt && !m.example ? esc(ago(m.syncedAt)) : 'Never'}</div><div class="foot"><span>${m.example ? 'Showing sample numbers' : m.syncedAt ? 'Numbers through ' + fD(iso(mEnd(m))) : 'No numbers yet'}</span></div></div></div>
+  <div class="card tw"><h3>Platforms</h3><table><thead><tr><th>Platform</th><th>Status</th><th>Details</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
+};
+
+/* Meta ads: best ad sets and creatives over the client range, through Windsor.ai. */
+const MUI = {}; UI.adSort = UI.adSort || 'roas';
+const ADSORT = { roas: 'ROAS', r: 'Revenue', o: 'Purchases', s: 'Spend' };
+function metaLoad(id, P, fresh) {
+  const key = [id, P.from, P.to].join('|'), cur = MUI[key];
+  if (cur && !fresh && (cur.state === 'loading' || cur.state === 'ready')) return cur;
+  MUI[key] = { state: 'loading' };
+  fetch(`/hq/api/meta?client=${encodeURIComponent(id)}&from=${P.from}&to=${P.to}${fresh ? '&fresh=1' : ''}`, { credentials: 'same-origin' })
+    .then(async r => { const b = await r.json().catch(() => ({})); if (r.status === 401) location.href = '/hq/login'; MUI[key] = r.ok ? { state: 'ready', data: b } : { state: 'failed', err: b.message || 'Couldn’t load Meta ads.' }; })
+    .catch(() => { MUI[key] = { state: 'failed', err: 'Couldn’t reach the server.' }; })
+    .finally(() => { if (UI.route === 'client' && UI.client === id && UI.tab === 'ads') render(true); });
+  return MUI[key];
+}
+CT.ads = (c, id) => {
+  const P = period('cl'), st = metaLoad(id, P), by = UI.adSort, head = `<div class="row" style="margin-bottom:12px;justify-content:space-between"><span class="row">${rangeBar(P)}</span><span class="row"><span class="seg">${Object.entries(ADSORT).map(([k, l]) => `<button class="${k === by ? 'on' : ''}" data-a="adSort" data-k="${k}">${l}</button>`).join('')}</span><button class="pill sm bare" data-a="adFresh" data-id="${id}">Refresh</button></span></div>`;
+  if (st.state === 'loading') return head + '<div class="empty"><b>Pulling Meta ads</b>Asking Windsor.ai for this client’s ad sets and ads. Big accounts take up to half a minute.</div>';
+  if (st.state === 'failed') return head + `<div class="empty"><b>Couldn’t load Meta ads</b>${esc(st.err)}</div>`;
+  const d = st.data, all = [...d.adsets, ...d.ads], tot = d.adsets.reduce((a, x) => a + x.s, 0);
+  if (!all.length) return head + '<div class="empty"><b>No Meta ads ran in this range</b>Pick a longer range, or check the ad account ID in Info.</div>';
+  const floor = Math.max(20, tot * 0.02), roas = x => x.s ? x.r / x.s : 0;
+  const rank = list => { const l = list.map(x => ({ ...x, roas: roas(x) })); return by === 'roas' ? [...l.filter(x => x.s >= floor).sort((a, b) => b.roas - a.roas || b.r - a.r), ...l.filter(x => x.s < floor).sort((a, b) => b.r - a.r)] : l.sort((a, b) => b[by] - a[by]); };
+  const sets = rank(d.adsets), ads = rank(d.ads), many = UI.adAll === id;
+  const cpa = x => x.o ? money(x.s / x.o) : '–', ctr = x => x.i ? (x.c / x.i * 100).toFixed(2) + '%' : '–';
+  const setRows = sets.slice(0, many ? 100 : 10).map((x, i) => `<tr><td class="num" style="color:var(--muted)">${i + 1}</td><td><b>${esc(x.name || x.id)}</b><br><small style="color:var(--muted)">${esc(x.campaign || '')}</small></td><td class="r num">${money(x.s)}</td><td class="r num">${money(x.r)}</td><td class="r num">${x.s ? x.roas.toFixed(2) + 'x' : '–'}</td><td class="r num">${Math.round(x.o).toLocaleString('en-US')}</td><td class="r num">${cpa(x)}</td><td class="r num">${ctr(x)}</td></tr>`).join('');
+  const card = x => { const u = safeUrl(x.link), img = /^https:\/\//.test(x.thumb || '') ? x.thumb : '';
+    return `<div class="card ad"><div class="th">${img ? `<img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<span>No preview</span>'}</div><b title="${esc(x.name || '')}">${esc(x.name || x.id)}</b><small>${esc(x.adset || '')}</small>
+    <div class="ad-n"><span><em>ROAS</em>${x.s ? x.roas.toFixed(2) + 'x' : '–'}</span><span><em>Revenue</em>${s$(x.r)}</span><span><em>Spend</em>${s$(x.s)}</span><span><em>Purchases</em>${Math.round(x.o)}</span></div>${u ? `<a class="pill sm" href="${esc(u)}" target="_blank" rel="noopener">Preview ↗</a>` : ''}</div>`; };
+  return head + `<p class="gap" style="margin-top:0">${by === 'roas' ? `Ranked by ROAS among those that spent at least ${money(floor)}; the rest follow by revenue. ` : ''}Revenue and purchases are what Meta attributes, using the fields set in Integrations.</p>
+  <div class="card tw"><h3>Top ad sets <span>${sets.length}</span></h3><table><thead><tr><th></th><th>Ad set</th><th class="r">Spend</th><th class="r">Revenue</th><th class="r">ROAS</th><th class="r">Purchases</th><th class="r">Cost per purchase</th><th class="r">CTR</th></tr></thead><tbody>${setRows}</tbody></table>${sets.length > 10 ? `<button class="pill sm" style="margin-top:10px" data-a="adAll" data-id="${many ? '' : id}">${many ? 'Show top 10' : 'Show all ' + sets.length}</button>` : ''}</div>
+  ${sec('Top creatives', '', `<span>${ads.length}</span>`, 'sub')}<div class="grid g4 ads">${ads.slice(0, many ? 48 : 12).map(card).join('')}</div>`;
+};
+ACT.adSort = el => { UI.adSort = el.dataset.k; render(true); };
+ACT.adAll = el => { UI.adAll = el.dataset.id; render(true); };
+ACT.adFresh = el => { metaLoad(el.dataset.id, period('cl'), true); render(true); };
 const KINDS = ['Logo', 'Brand guide', 'Creative', 'Photo', 'Video', 'Doc', 'Other'];
 CT.assets = (c, id) => {
   const list = arr(c.assets);
@@ -754,23 +871,82 @@ CT.work = (c, id, tasks) => {
 CHG.onb = el => edit('clients', el.dataset.id, d => { d.onboarding = arr(d.onboarding).map((o, i) => i === +el.dataset.i ? { ...o, done: el.checked } : o); delete d.example; });
 
 /* ── Reports ────────────────────────────────────────────────────────── */
-const RSEC = { kpis: 'Headline numbers', channels: 'Channel breakdown', pacing: 'Budget pace', summary: 'Written summary' };
+const RSEC = { kpis: 'Headline numbers', channels: 'Channel breakdown', pacing: 'Budget pace (monthly reports)', summary: 'Note from the team' };
+const CADS = { weekly: 'Weekly', monthly: 'Monthly', quarterly: 'Quarterly', yearly: 'Yearly' };
+const CADNAME = { weekly: 'Weekly performance', monthly: 'Monthly performance', quarterly: 'Quarterly review', yearly: 'Year in review' };
+const CADSPAN = { weekly: 'the 7 days before', monthly: 'the month before', quarterly: 'the quarter before', yearly: 'the year before' };
+/* The first send date for a cadence: next Monday, the 1st of next month, of next quarter, or of next year. */
+const nextSend = cad => { const t = pd(TODAY()); return iso(cad === 'monthly' ? new Date(t.getFullYear(), t.getMonth() + 1, 1) : cad === 'quarterly' ? new Date(t.getFullYear(), Math.floor(t.getMonth() / 3) * 3 + 3, 1) : cad === 'yearly' ? new Date(t.getFullYear() + 1, 0, 1) : addD(monday(t), 7)); };
+const EMAILRE = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
+const RUI = { mail: null };
+function mailLoad() { if (RUI.mail !== null || RUI.loading) return; RUI.loading = true; fetch('/hq/api/reports', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null).then(b => { RUI.mail = !!(b && b.mail); }).catch(() => { RUI.mail = false; }).finally(() => { RUI.loading = false; if (UI.route === 'reports') render(true); }); }
+async function rapi(body) {
+  const res = await fetch('/hq/api/reports', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (res.status === 401) { location.href = '/hq/login'; throw { message: '' }; }
+  const b = await res.json().catch(() => ({})); if (!res.ok) throw { message: b.message || 'The server didn’t answer. Try again in a minute.' }; return b;
+}
+const lastSentCell = r => { const l = r.lastSent; if (!l || !l.at) return '<small style="color:var(--muted)">Not sent yet</small>';
+  const when = fD(iso(new Date(l.at)), { month: 'short', day: 'numeric' });
+  return l.ok ? `<span class="st good">Sent ${esc(when)}</span><br><small style="color:var(--muted)">${esc(l.period || '')}</small>` : `<span class="st crit" title="${esc(l.error || '')}">Failed ${esc(when)}</span><br><small style="color:var(--muted)">${esc(String(l.error || '').slice(0, 90))}</small>`; };
 VIEWS.reports = () => {
   if (!can('perf')) return sec('Reports', '06') + `<div class="empty"><b>Reports aren't part of your role</b>They carry client performance numbers. Ask the page owner if you need them.</div>`;
   const list = withId('reports').filter(r => inScope(r.client)).sort((a, b) => String(a.next).localeCompare(String(b.next)));
-  const rows = list.map(r => `<tr><td><b>${esc(cName(r.client))}</b><br><small style="color:var(--muted)">${esc(r.name || '')}</small></td><td>${r.cadence === 'monthly' ? 'Monthly' : 'Weekly'}</td><td><b>${rel(r.next) || 'Not set'}</b><br><small style="color:var(--muted)">${fD(r.next, { weekday: 'short', month: 'short', day: 'numeric' })}</small></td><td>${arr(r.to).length ? esc(arr(r.to).join(', ')) : '<small style="color:var(--muted)">No recipients</small>'}</td><td><label class="check" style="border:0;padding:0"><input type="checkbox" id="on-${r.id}" data-c="repOn" data-id="${r.id}" ${r.on ? 'checked' : ''} aria-label="Schedule on"><span style="text-decoration:none;color:inherit">${r.on ? 'Scheduled' : 'Paused'}</span></label></td><td class="r"><span class="row" style="justify-content:flex-end"><button class="pill sm" data-a="report" data-id="${r.id}">Preview</button><button class="pill sm bare" data-a="editreport" data-id="${r.id}">Edit</button></span></td></tr>`).join('');
-  return sec('Reports', '06') + `<div class="head"><div><h1>Receipts, on a schedule. <span class="dim">Preview any report before it goes out.</span></h1><p class="sublead">Schedules and recipients are saved here. Email delivery switches on once a sending service is connected in Integrations, so nothing is sent to clients yet.</p></div><button class="btn plus" data-a="newreport">New report</button></div>` +
-    (list.length ? `<div class="card tw"><table><thead><tr><th>Client</th><th>Cadence</th><th>Next send</th><th>Recipients</th><th>Schedule</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty"><b>No reports scheduled</b>Set up a weekly or monthly report for each client.</div>`);
+  mailLoad();
+  const rows = list.map(r => `<tr><td><b>${esc(cName(r.client))}</b><br><small style="color:var(--muted)">${esc(r.name || '')}</small></td><td>${CADS[r.cadence] || 'Weekly'}</td><td><b>${rel(r.next) || 'Not set'}</b><br><small style="color:var(--muted)">${fD(r.next, { weekday: 'short', month: 'short', day: 'numeric' })}</small></td><td>${arr(r.to).length ? esc(arr(r.to).join(', ')) : '<small style="color:var(--muted)">No recipients</small>'}</td><td><label class="check" style="border:0;padding:0"><input type="checkbox" id="on-${r.id}" data-c="repOn" data-id="${r.id}" ${r.on ? 'checked' : ''} aria-label="Schedule on"><span style="text-decoration:none;color:inherit">${r.on ? 'Scheduled' : 'Paused'}</span></label></td><td>${lastSentCell(r)}</td><td class="r"><span class="row" style="justify-content:flex-end"><button class="pill sm" data-a="repMail" data-id="${r.id}">Preview</button>${RUI.mail ? `<button class="pill sm" data-a="repSend" data-id="${r.id}">Send now</button>` : ''}<button class="pill sm bare" data-a="editreport" data-id="${r.id}">Edit</button></span></td></tr>`).join('');
+  return sec('Reports', '06') + `<div class="head"><div><h1>Receipts, on a schedule. <span class="dim">Preview any report before it goes out.</span></h1><p class="sublead">${RUI.mail === false ? 'Email isn’t set up on the server yet (RESEND_API_KEY and HQ_MAIL_FROM), so nothing is sent. Schedules are saved.' : 'Each report emails its client on the send date, after 8am, with the numbers for the finished week, month, quarter or year against the one before. Replies go to the account lead.'}</p></div><button class="btn plus" data-a="newreport">New report</button></div>` +
+    (list.length ? `<div class="card tw"><table><thead><tr><th>Client</th><th>Cadence</th><th>Next send</th><th>Recipients</th><th>Schedule</th><th>Last sent</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty"><b>No reports scheduled</b>Set up a weekly, monthly, quarterly or yearly report for each client.</div>`);
 };
 CHG.repOn = el => edit('reports', el.dataset.id, d => { d.on = el.checked; delete d.example; });
 ACT.newreport = () => reportForm(null); ACT.editreport = el => reportForm(el.dataset.id);
+/* Recipients: the client's contacts with an email, ticked on or off, plus any other addresses. */
+const repPeople = (cid, to) => { const cs = arr((S.clients[cid] || {}).contacts).filter(p => EMAILRE.test(String(p.email || '').trim())), mails = cs.map(p => p.email.trim().toLowerCase());
+  return (cs.length ? cs.map(p => pick('toPick', p.email.trim(), `${p.name} · ${p.email.trim()}`, to.map(x => x.toLowerCase()).includes(p.email.trim().toLowerCase()))).join('') : '<small style="color:var(--muted)">No contacts with an email on this client yet. Add them in its Info tab, or type addresses below.</small>')
+    + `<input class="in" id="r-other" name="other" maxlength="600" style="margin-top:8px;width:100%" placeholder="Other recipients, comma separated" value="${esc(to.filter(x => !mails.includes(x.toLowerCase())).join(', '))}">`; };
 function reportForm(id) {
-  const r = id ? S.reports[id] : { client: clientList()[0]?.id || '', name: 'Weekly performance', cadence: 'weekly', next: iso(addD(monday(new Date()), 7)), to: [], sections: Object.keys(RSEC), on: true };
-  modal(`<h2>${id ? 'Edit report' : 'New report'}</h2><form class="form" data-f="report" data-id="${id || ''}">${fld('Client', `<select class="in" id="r-client" name="client" required>${opts(clientMap(), r.client)}</select>`)}${fld('Report name', `<input class="in" id="r-name" name="name" required maxlength="80" value="${esc(r.name || '')}">`)}${fld('Cadence', `<select class="in" id="r-cad" name="cadence">${opts({ weekly: 'Weekly', monthly: 'Monthly' }, r.cadence)}</select>`)}${fld('Next send', `<input class="in" id="r-next" name="next" type="date" required value="${esc(r.next || '')}">`)}${fld('Recipients, comma separated', `<input class="in" id="r-to" name="to" maxlength="400" value="${esc(arr(r.to).join(', '))}" placeholder="name@client.com">`, 1)}${grp('Sections', Object.entries(RSEC).map(([k, v]) => pick('sections', k, v, arr(r.sections).includes(k))).join(''))}${acts(id ? 'delReport' : '')}</form>`);
+  const cid = clientList()[0]?.id || '', r = id ? S.reports[id] : { client: cid, name: CADNAME.weekly, cadence: 'weekly', next: nextSend('weekly'), to: arr((S.clients[cid] || {}).contacts).map(p => String(p.email || '').trim()).filter(x => EMAILRE.test(x)), sections: ['kpis', 'channels', 'summary'], on: true };
+  modal(`<h2>${id ? 'Edit report' : 'New report'}</h2><form class="form" data-f="report" data-id="${id || ''}">${fld('Client', `<select class="in" id="r-client" name="client" required data-c="repClient">${opts(clientMap(), r.client)}</select>`)}${fld('Report name', `<input class="in" id="r-name" name="name" required maxlength="80" value="${esc(r.name || '')}">`)}${fld('Cadence', `<select class="in" id="r-cad" name="cadence" data-c="repCad">${opts(CADS, r.cadence)}</select>`)}${fld('Next send', `<input class="in" id="r-next" name="next" type="date" required value="${esc(r.next || '')}">`)}
+  <p class="field full" id="r-span" style="margin:-4px 0 0;color:var(--muted);font-size:12.5px">${repSpan(r.cadence)}</p>
+  <div class="field full"><span>Send to</span><div class="picks" id="r-people">${repPeople(r.client, arr(r.to))}</div></div>
+  ${grp('Sections', Object.entries(RSEC).map(([k, v]) => pick('sections', k, v, arr(r.sections).includes(k))).join(''))}
+  ${fld(`Note from the team <small style="color:var(--muted)">(optional, shows in every send until you change it)</small>`, `<textarea class="in" id="r-note" name="note" rows="4" maxlength="2000" placeholder="What we saw, what we're doing next.">${esc(r.note || '')}</textarea>`, 1)}
+  ${acts(id ? 'delReport' : '')}</form>`);
 }
-FORMS.report = (v, f) => { if (!v.client) return toast('Add a client first.'); const id = f.dataset.id || uid(), d = { on: true, ...(S.reports[id] || {}), client: v.client, name: v.name.trim(), cadence: v.cadence, next: v.next, to: v.to.split(',').map(s => s.trim()).filter(Boolean), sections: picked(f, 'sections') }; delete d.example; persist('reports', id, d); closeModal(); };
+const repSpan = cad => `Each send covers the finished ${({ weekly: 'week (the 7 days before the send date)', monthly: 'calendar month', quarterly: 'calendar quarter', yearly: 'calendar year' })[cad] || 'week'}, compared with ${CADSPAN[cad] || CADSPAN.weekly}. Sent after 8am, your time.`;
+CHG.repClient = el => { const f = el.closest('form'), box = f && $('#r-people', f); if (!box) return; const keep = [...picked(f, 'toPick'), ...String(($('#r-other', f) || {}).value || '').split(/[,;\s]+/).filter(Boolean)]; box.innerHTML = repPeople(el.value, keep.length ? keep : arr((S.clients[el.value] || {}).contacts).map(p => String(p.email || '').trim()).filter(x => EMAILRE.test(x))); };
+CHG.repCad = el => { const f = el.closest('form'); if (!f) return; const nm = $('#r-name', f), nx = $('#r-next', f), sp = $('#r-span', f);
+  if (nm && Object.values(CADNAME).includes(nm.value)) nm.value = CADNAME[el.value];
+  if (nx && !f.dataset.id) nx.value = nextSend(el.value); if (sp) sp.textContent = repSpan(el.value); };
+FORMS.report = (v, f) => {
+  if (!v.client) return toast('Add a client first.');
+  const other = String(v.other || '').split(/[,;\s]+/).map(s => s.trim()).filter(Boolean), bad = other.filter(x => !EMAILRE.test(x));
+  if (bad.length) return toast(`That isn’t an email address: ${bad[0]}`);
+  const to = [...new Map([...picked(f, 'toPick'), ...other].map(x => [x.toLowerCase(), x])).values()].slice(0, 25);
+  let tz = 'UTC'; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (e) {}
+  const id = f.dataset.id || uid(), d = { on: true, ...(S.reports[id] || {}), client: v.client, name: v.name.trim(), cadence: CADS[v.cadence] ? v.cadence : 'weekly', next: v.next, to, sections: picked(f, 'sections'), note: String(v.note || '').trim().slice(0, 2000), tz };
+  delete d.example; persist('reports', id, d); closeModal();
+};
+ACT.repMail = async el => {
+  const id = el.dataset.id, r = S.reports[id]; if (!r) return;
+  modal(`<h2><span>Email preview</span><button class="icon" data-a="close" aria-label="Close">×</button></h2><div class="empty"><b>Building the email</b>Pulling this period's numbers from the platforms.</div>`, 'wide');
+  try {
+    const b = await rapi({ action: 'preview', id }); if (!$('#modal')) return;
+    modal(`<h2><span>Email preview</span><span class="row">${RUI.mail ? `<button class="pill sm" data-a="repSend" data-id="${id}">Send now</button>` : ''}<button class="icon" data-a="close" aria-label="Close">×</button></span></h2>
+    <div class="kv" style="margin-bottom:12px"><dt>Subject</dt><dd>${esc(b.subject)}</dd><dt>To</dt><dd>${b.to.length ? esc(b.to.join(', ')) : '<span style="color:var(--red)">No recipients yet. Add them in Edit.</span>'}</dd><dt>Covers</dt><dd>${esc(b.period)}</dd></div>
+    <iframe class="mailframe" sandbox="" title="Email preview" srcdoc="${esc(b.html)}"></iframe>`, 'wide');
+  } catch (e) { modal(`<h2><span>Email preview</span><button class="icon" data-a="close" aria-label="Close">×</button></h2><div class="empty"><b>Couldn’t build this report</b>${esc(e.message || '')}</div>`, 'wide'); }
+};
+ACT.repSend = el => {
+  const id = el.dataset.id, r = S.reports[id]; if (!r) return; const to = arr(r.to);
+  if (!to.length) return toast('Add recipients in Edit first.');
+  confirmBox(`Email ${cName(r.client)} now?`, `Sends "${r.name || 'Report'}" to ${to.join(', ')} with the numbers for the last finished ${({ weekly: 'week', monthly: 'month', quarterly: 'quarter', yearly: 'year' })[r.cadence] || 'week'}. The schedule doesn't change.`, 'Send', async () => {
+    toast('Sending…');
+    try { const b = await rapi({ action: 'send', id }); S.reports[id] = { ...S.reports[id], lastSent: b }; toast('Sent to ' + to.length + ' recipient' + (to.length === 1 ? '' : 's') + '.'); }
+    catch (e) { S.reports[id] = { ...S.reports[id], lastSent: { at: new Date().toISOString(), ok: false, error: e.message } }; toast(e.message || 'Couldn’t send.'); }
+    render(true);
+  });
+};
 ACT.delReport = el => { persist('reports', el.closest('form').dataset.id, null); closeModal(); };
-function reportData(r) { const n = r.cadence === 'monthly' ? 30 : 7, k = kp(r.client, n); return k ? { n, k, p: can('money') ? pacing(r.client) : null, ch: Object.keys(k.m.ch).map(ch => ({ ch, ...sumRange(k.m, k.m.days - n, k.m.days - 1, ch) })).sort((a, b) => b.s - a.s) } : null; }
+function reportData(r) { const n = ({ monthly: 30, quarterly: 91, yearly: 365 })[r.cadence] || 7, k = kp(r.client, n); return k ? { n, k, p: can('money') ? pacing(r.client) : null, ch: Object.keys(k.m.ch).map(ch => ({ ch, ...sumRange(k.m, k.m.days - n, k.m.days - 1, ch) })).sort((a, b) => b.s - a.s) } : null; }
 function reportText(r, d) { const c = S.clients[r.client] || {}; return [`${c.name} · ${r.name} · ${range(d.k.m, d.n)}`, `Spend ${money(d.k.cur.s)} (prior ${money(d.k.prev.s)})`, `Attributed revenue ${money(d.k.cur.r)} (prior ${money(d.k.prev.r)})`, `ROAS ${d.k.cur.roas.toFixed(2)} (prior ${d.k.prev.roas.toFixed(2)}${c.goalRoas ? ', goal ' + c.goalRoas : ''})`, `Cost per purchase ${money(d.k.cur.cpa)} (prior ${money(d.k.prev.cpa)})`, ...d.ch.map(x => `${CHN[x.ch] || x.ch}: spend ${money(x.s)}, revenue ${money(x.r)}${x.s ? ', ROAS ' + x.roas.toFixed(2) : ''}`), d.p ? `Budget: ${money(d.p.mtd)} of ${money(d.p.budget)} spent on day ${d.p.dom} of ${d.p.dim}, projected ${money(d.p.proj)}` : ''].filter(Boolean).join('\n'); }
 ACT.report = el => {
   const r = S.reports[el.dataset.id]; if (!r) return; const c = S.clients[r.client] || {}, d = reportData(r), has = k => arr(r.sections).includes(k);
@@ -811,8 +987,8 @@ const INTS = [
     steps: ['Enable the Google Analytics Data API in the Google Cloud project', 'Add the service account as a Viewer on each client property', 'Record each property ID'] },
   { id: 'claude', name: 'Claude', kind: 'AI · MCP server', desc: 'A Pace HQ MCP server, so Claude can read clients, assignments and live metrics, draft reports and create assignments from a chat.', fact: 'Ask Claude in the sidebar already answers from this workspace. The MCP server takes the same data to Claude itself and other AI tools.', doc: 'https://modelcontextprotocol.io/',
     steps: ['Stand up the HQ API for clients, assignments and metrics', 'Wrap it as a remote MCP server with sign-in', 'Add it to Claude as a custom connector', 'Add the ad platforms\' own MCP servers beside it'] },
-  { id: 'email', name: 'Report email', kind: 'Delivery', desc: 'Sends scheduled client reports from a Pace address, on the cadence saved in Reports.', fact: 'Schedules and recipients are already saved. Nothing sends until this is connected.',
-    steps: ['Pick a sending service and verify the Pace domain', 'Design the branded report email', 'Turn on the schedules saved in Reports'] },
+  { id: 'email', name: 'Report email', kind: 'Delivery', desc: 'Emails scheduled client reports through Resend from a Pace address: weekly, monthly, quarterly or yearly, on the dates saved in Reports.', fact: 'An hourly server job sends whatever is due after 8am in the scheduler’s time zone, with numbers pulled fresh from Windsor.ai and Klaviyo for exactly that period.',
+    steps: ['Verify the Pace domain in Resend', 'Set RESEND_API_KEY and HQ_MAIL_FROM in Netlify', 'Add the client contacts as recipients in Reports and switch the schedule on'] },
   { id: 'slack', name: 'Slack alerts', kind: 'Delivery', desc: 'Posts pacing, ROAS and overdue-work alerts to a team channel as they happen.', fact: 'The same alerts already show under Needs attention on the Overview.',
     steps: ['Create an incoming webhook for the alerts channel', 'Choose which alerts post and when'] },
 ];
@@ -1118,7 +1294,7 @@ const WCAND = {
   pinterest: { o: ['transactions', 'total_checkout', 'conversions'], r: ['transactionrevenue', 'total_checkout_value', 'conversion_value'] },
 };
 const wList = v => String(v || '').split(',').map(x => x.trim()).filter(Boolean);
-const WDAYS = 60;
+const WDAYS = 180;
 const WUI = { busy: '', msg: '', err: '' };
 const wdoc = () => S.integrations.windsor || {};
 const wKnown = (ch, v) => { const l = arr(((S.integrations.windsor || {}).accounts || {})[WCH[ch]]); return !l.length || l.some(x => normId(x.id) === normId(v)); };
@@ -1252,8 +1428,8 @@ const kerr = e => e && e.code === 'blocked_by_policy' ? 'Your role can’t run i
   : e && e.message ? e.message : 'Couldn’t reach Klaviyo. Try again in a minute.';
 function kLoad() {
   if (KUI.state) return; KUI.state = 'loading';
-  kapi().then(b => { KUI.canRun = !!b.canRun; KUI.keys = b.keys || {}; KUI.state = 'ready'; })
-    .catch(() => { KUI.state = 'failed'; }).finally(() => { if (location.hash === '#integrations') render(true); });
+  kapi().then(b => { KUI.canRun = !!b.canRun; KUI.keys = b.keys || {}; KUI.linked = b.linked || []; KUI.state = 'ready'; })
+    .catch(() => { KUI.state = 'failed'; }).finally(() => { if (location.hash === '#integrations' || (UI.route === 'client' && UI.tab === 'integrations')) render(true); });
 }
 ACT.kSave = async el => {
   const id = el.dataset.id, inp = $('#kk-' + id), raw = inp ? inp.value.replace(/[^!-~]/g, '') : '', key = (raw.match(/pk_[!-~]+/) || [raw])[0].replace(/['"`]+$/, '');

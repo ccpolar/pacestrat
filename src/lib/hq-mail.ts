@@ -6,15 +6,18 @@ import type { Payload } from 'payload'
    Resend, e.g. "Pace HQ <hq@pacestrat.com>". Without them nothing is sent and
    the page offers the link to copy instead. */
 
+// RESEND_API_BASE points tests at a stand-in Resend; ignored in production.
+const MAIL_BASE = (process.env.NODE_ENV !== 'production' && process.env.RESEND_API_BASE) || 'https://api.resend.com'
+
 export const mailReady = () => !!(process.env.RESEND_API_KEY || '').trim() && !!(process.env.HQ_MAIL_FROM || '').trim()
 
-export async function sendMail(m: { to: string; subject: string; html: string; text: string }) {
+export async function sendMail(m: { to: string | string[]; subject: string; html: string; text: string; replyTo?: string }) {
   if (!mailReady()) return { ok: false as const, error: 'not_configured' }
   try {
-    const res = await fetch('https://api.resend.com/emails', {
+    const res = await fetch(MAIL_BASE + '/emails', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + process.env.RESEND_API_KEY!.trim(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: process.env.HQ_MAIL_FROM!.trim(), to: [m.to], subject: m.subject, html: m.html, text: m.text }),
+      body: JSON.stringify({ from: process.env.HQ_MAIL_FROM!.trim(), to: Array.isArray(m.to) ? m.to : [m.to], subject: m.subject, html: m.html, text: m.text, ...(m.replyTo ? { reply_to: m.replyTo } : {}) }),
       signal: AbortSignal.timeout(15000),
     })
     if (res.ok) return { ok: true as const }
