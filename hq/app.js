@@ -7,6 +7,9 @@ const S = Object.fromEntries(COLS.map(c => [c, {}]));
 const UI = { route: 'overview', client: null, tab: 'performance', loaded: false, sync: 'connecting', hideNotice: false,
   cal: { mode: 'month', cursor: null, who: '', client: '', type: '' }, board: { who: '', client: '' }, openInt: {}, ai: { msgs: [], busy: false } };
 const TYPES = { launch: 'Launch', creative: 'Creative', media: 'Media', email: 'Email & SMS', report: 'Report', meeting: 'Meeting', admin: 'Admin' };
+// One color per type, on the calendar, the board and in Google Calendar (src/lib/hq-gcal.ts GCOLOR uses Google's nearest event colors).
+const TCOL = { launch: '#EF4136', creative: '#8E44C9', media: '#3F5BD9', email: '#0B8FA8', report: '#D99A0B', meeting: '#E0608A', admin: '#6E6E6E' };
+const tcol = t => TCOL[t && t.type] || TCOL.admin;
 const STATUS = { todo: 'To do', doing: 'In progress', review: 'In review', done: 'Done' };
 const CSTAT = { active: ['Active', 'good'], onboarding: ['Onboarding', 'warn'], paused: ['Paused', 'mute'] };
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -495,7 +498,7 @@ VIEWS.overview = () => {
 };
 
 /* ── Calendar ───────────────────────────────────────────────────────── */
-const chip = (t, from = '') => `<button class="chip ${t.type === 'launch' ? 'launch' : ''} ${t.status === 'done' ? 'done' : ''} ${isLate(t) ? 'late' : ''}" draggable="${can('tasks')}" data-a="task" data-id="${t.id}" data-from="${from}" title="${esc(cName(t.client))} · ${TYPES[t.type] || ''} · ${esc(names(t.who) || 'Unassigned')}"><span class="ty ${t.type === 'launch' ? 'launch' : ''}">${esc(cCode(t.client))}</span><b>${esc(t.title)}</b>${from ? '' : avs(t.who, 2)}</button>`;
+const chip = (t, from = '') => `<button class="chip ${t.status === 'done' ? 'done' : ''} ${isLate(t) ? 'late' : ''}" style="--tc:${tcol(t)}" draggable="${can('tasks')}" data-a="task" data-id="${t.id}" data-from="${from}" title="${esc(cName(t.client))} · ${TYPES[t.type] || 'Task'} · ${esc(names(t.who) || 'Unassigned')}${isLate(t) ? ' · Overdue' : ''}"><span class="ty">${esc(cCode(t.client))}</span><b>${esc(t.title)}</b>${from ? '' : avs(t.who, 2)}</button>`;
 VIEWS.calendar = () => {
   const c = UI.cal, cur = isDate(c.cursor) ? pd(c.cursor) : new Date(), t = TODAY(), y = cur.getFullYear();
   const f = x => (!c.who || arr(x.who).includes(c.who)) && (!c.client || (c.client === '_hq' ? !x.client : x.client === c.client)) && (!c.type || x.type === c.type);
@@ -536,11 +539,13 @@ VIEWS.calendar = () => {
     <span class="seg"><button class="${c.mode === 'month' ? 'on' : ''}" data-a="calMode" data-m="month">Month</button><button class="${c.mode === 'week' ? 'on' : ''}" data-a="calMode" data-m="week">${PHONE.matches ? 'Week' : 'Week by person'}</button></span>
     ${can('tasks') ? '<button class="btn plus" data-a="newtask">New assignment</button>' : ''}</div></div>
   <div class="row" style="margin-bottom:12px"><select class="pill" id="f-who" data-c="calF" data-k="who" aria-label="Filter by person">${opts(teamMap(), c.who, 'Everyone')}</select><select class="pill" id="f-client" data-c="calF" data-k="client" aria-label="Filter by client">${opts({ ...clientMap(), _hq: 'Agency (no client)' }, c.client, 'All clients')}</select><select class="pill" id="f-type" data-c="calF" data-k="type" aria-label="Filter by type">${opts(TYPES, c.type, 'All types')}</select>
-    <span class="hint" style="color:var(--muted);font-size:12.5px;margin-left:auto">${hint}</span></div>${grid}`;
+    <span class="hint" style="color:var(--muted);font-size:12.5px;margin-left:auto">${hint}</span></div>
+  <div class="tkey" role="group" aria-label="Types: click one to show only it">${Object.entries(TYPES).map(([k, v]) => `<button class="${c.type === k ? 'on' : c.type ? 'off' : ''}" style="--tc:${TCOL[k]}" data-a="calType" data-k="${k}" aria-pressed="${c.type === k}"><i aria-hidden="true"></i>${v}</button>`).join('')}</div>${grid}`;
 };
 ACT.calNav = el => { const c = UI.cal, d = +el.dataset.d, cur = isDate(c.cursor) ? pd(c.cursor) : new Date(); c.cursor = d === 0 ? null : iso(c.mode === 'month' ? new Date(cur.getFullYear(), cur.getMonth() + d, 1) : addD(cur, d * 7)); render(true); };
 ACT.calMode = el => { UI.cal.mode = el.dataset.m; render(true); };
 CHG.calF = el => { UI.cal[el.dataset.k] = el.value; render(true); };
+ACT.calType = el => { UI.cal.type = UI.cal.type === el.dataset.k ? '' : el.dataset.k; render(true); };
 ACT.day = el => { const k = el.dataset.date, list = taskList().filter(x => x.date === k); modal(`<h2>${fD(k, { weekday: 'long', month: 'long', day: 'numeric' })}</h2><div class="card"><div class="list">${list.map(x => taskRow(x)).join('')}</div></div><div class="row" style="margin-top:14px;justify-content:flex-end">${can('tasks') ? `<button class="btn plus" data-a="newtask" data-date="${k}">New assignment</button>` : ''}</div>`); };
 
 /* ── Assignments: form, drag and drop ───────────────────────────────── */
@@ -580,7 +585,7 @@ VIEWS.board = () => {
   const b = UI.board, list = taskList().filter(x => (!b.who || arr(x.who).includes(b.who)) && (!b.client || x.client === b.client)), cut = iso(addD(new Date(), -14));
   const lane = STATUS[b.lane] ? b.lane : 'todo', counts = {};
   const cols = Object.entries(STATUS).map(([k, label]) => { const items = list.filter(x => (STATUS[x.status] ? x.status : 'todo') === k && (k !== 'done' || x.date >= cut)); if (k === 'done') items.reverse(); counts[k] = items.length;
-    return `<div class="col${k === lane ? ' on' : ''}" data-dropst="${k}"><h3>${label}<span>${items.length}</span></h3>${items.map(x => `<button class="tc ${isLate(x) ? 'late' : ''}" draggable="${canTask(x)}" data-a="task" data-id="${x.id}"><span class="ty ${x.type === 'launch' ? 'launch' : ''}">${esc(cName(x.client))} · ${TYPES[x.type] || 'Task'}</span><b>${esc(x.title)}</b><span class="meta"><span class="due">${when(x)}</span>${avs(x.who)}</span></button>`).join('') || `<div class="empty" style="border:0;padding:18px 6px">Nothing here.</div>`}</div>`; }).join('');
+    return `<div class="col${k === lane ? ' on' : ''}" data-dropst="${k}"><h3>${label}<span>${items.length}</span></h3>${items.map(x => `<button class="tc ${isLate(x) ? 'late' : ''}" style="--tc:${tcol(x)}" draggable="${canTask(x)}" data-a="task" data-id="${x.id}"><span class="ty"><i class="tdot" aria-hidden="true"></i>${esc(cName(x.client))} · ${TYPES[x.type] || 'Task'}</span><b>${esc(x.title)}</b><span class="meta"><span class="due">${when(x)}</span>${avs(x.who)}</span></button>`).join('') || `<div class="empty" style="border:0;padding:18px 6px">Nothing here.</div>`}</div>`; }).join('');
   const openN = list.filter(x => x.status !== 'done').length;
   return sec('Board', '05') + `<div class="head"><h1>${openN} open. <span class="dim">${TOUCH.matches && (can('tasks') || can('ownTasks')) ? 'Tap a card to move it along.' : can('tasks') ? 'Drag a card to move it along.' : can('ownTasks') ? 'Drag your own cards to move them along.' : 'Everything in flight.'}</span></h1><div class="row"><select class="pill" id="b-who" data-c="boardF" data-k="who" aria-label="Filter by person">${opts(teamMap(), b.who, 'Everyone')}</select><select class="pill" id="b-client" data-c="boardF" data-k="client" aria-label="Filter by client">${opts(clientMap(), b.client, 'All clients')}</select><button class="btn plus" data-a="newtask">New assignment</button></div></div>
   <div class="lanes" role="tablist" aria-label="Show column">${Object.entries(STATUS).map(([k, l]) => `<button role="tab" aria-selected="${k === lane}" class="${k === lane ? 'on' : ''}" data-a="boardLane" data-l="${k}">${l}<em>${counts[k]}</em></button>`).join('')}</div><div class="board">${cols}</div>`;

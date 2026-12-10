@@ -126,6 +126,8 @@ async function setPublic(payload: Payload, patch: Json) {
 
 /* ── Tasks → events ─────────────────────────────────────────────────── */
 const TYPES: Record<string, string> = { launch: 'Launch', creative: 'Creative', media: 'Media', email: 'Email & SMS', report: 'Report', meeting: 'Meeting', admin: 'Admin' }
+// Google's event colors nearest to HQ's type colors (hq/app.js TCOL): Tomato, Grape, Blueberry, Peacock, Banana, Flamingo, Graphite.
+const GCOLOR: Record<string, string> = { launch: '11', creative: '3', media: '9', email: '7', report: '5', meeting: '4', admin: '8' }
 const STATUS: Record<string, string> = { todo: 'To do', doing: 'In progress', review: 'In review', done: 'Done' }
 const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
 const EMAIL = /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/
@@ -148,6 +150,7 @@ function eventFor(docs: Docs, id: string, t: Json, origin: string) {
       '\nFrom Pace HQ: ' + origin + '/hq#calendar',
     ].filter(Boolean).join('\n'),
     start: { date: t.date }, end: { date: nextDay(String(t.date)) },
+    colorId: GCOLOR[String(t.type)] || GCOLOR.admin,
     transparency: 'transparent',                 // all-day items don't block anyone's time
     attendees: emails.map(email => ({ email })),
     guestsCanModify: false, guestsCanInviteOthers: false,
