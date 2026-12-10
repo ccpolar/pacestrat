@@ -181,11 +181,15 @@ const rangeBar = P => `<span class="rng"><select class="pill" data-c="rng" data-
 
 /* What needs attention for one client. The Overview shows the first four kinds for every client;
    the client page's own tab (full) adds its assignments, reports, onboarding, data and channels. */
+// Paid ROAS under this over the last 7 days raises a red alert. Weeks with less spend than ROAS_MIN_SPEND are too small to judge.
+const ROAS_FLOOR = 2.5, ROAS_MIN_SPEND = 100;
 function clientAlerts(c, full) {
   const out = [], t = TODAY(), id = c.id, here = full ? { a: 'tab', t: 'performance' } : { href: '#client-' + id };
   const p = pacing(id), k = kp(id, 7);
   if (p && p.off) out.push({ lvl: 'warn', tag: 'Pacing', title: `${full ? 'Spend is' : c.name + ' is'} ${Math.abs((p.ratio - 1) * 100).toFixed(0)}% ${p.ratio > 1 ? 'over' : 'under'} budget pace`, sub: `${s$(p.mtd)} spent of ${s$(p.budget)}, projected ${s$(p.proj)}`, ...here });
-  if (k && k.prev.roas && pct(k.cur.roas, k.prev.roas) < -.12) out.push({ lvl: 'warn', tag: 'ROAS', title: `${full ? 'ROAS' : c.name + ' ROAS'} down ${Math.abs(pct(k.cur.roas, k.prev.roas) * 100).toFixed(0)}% week over week`, sub: `${k.cur.roas.toFixed(2)} this week vs ${k.prev.roas.toFixed(2)} last week`, ...here });
+  const low = !!k && k.cur.s >= ROAS_MIN_SPEND && k.cur.roas < ROAS_FLOOR;
+  if (low) out.push({ lvl: 'crit', tag: 'ROAS', title: `${full ? 'ROAS' : c.name + ' ROAS'} is ${k.cur.roas.toFixed(2)}x, under ${ROAS_FLOOR}x`, sub: `Last 7 days: ${s$(k.cur.pr)} revenue on ${s$(k.cur.s)} spend${k.prev.s && k.prev.roas ? ` · ${k.prev.roas.toFixed(2)}x the week before` : ''}`, rank: k.cur.roas, ...here });
+  if (!low && k && k.prev.roas && pct(k.cur.roas, k.prev.roas) < -.12) out.push({ lvl: 'warn', tag: 'ROAS', title: `${full ? 'ROAS' : c.name + ' ROAS'} down ${Math.abs(pct(k.cur.roas, k.prev.roas) * 100).toFixed(0)}% week over week`, sub: `${k.cur.roas.toFixed(2)} this week vs ${k.prev.roas.toFixed(2)} last week`, ...here });
   const k30 = kp(id, 30);
   if (k30 && c.goalRoas && k30.cur.roas < c.goalRoas) out.push({ lvl: 'info', tag: 'Goal', title: `${full ? 'Below' : c.name + ' is below'} its ROAS goal`, sub: `${k30.cur.roas.toFixed(2)} over 30 days, goal ${(+c.goalRoas).toFixed(1)}`, ...here });
   const miss = arr(c.channels).filter(ch => !(c.accounts || {})[ch]);
@@ -212,7 +216,8 @@ function alerts() {
   if (late.length) out.push({ lvl: 'crit', tag: 'Overdue', title: `${late.length} assignment${late.length > 1 ? 's' : ''} past due`, sub: late.slice(0, 2).map(x => x.title).join(' · '), href: '#board' });
   clientList().forEach(c => out.push(...clientAlerts(c)));
   withId('reports').filter(r => inScope(r.client) && r.on && isDate(r.next) && r.next <= iso(addD(pd(t), 2))).forEach(r => { const [title, was] = dueLine(`${cName(r.client)} ${String(r.name || '').toLowerCase()}`, r.next); out.push({ lvl: r.next < t ? 'warn' : 'info', tag: 'Report', title, sub: [was, arr(r.to).length + ' recipient' + (arr(r.to).length === 1 ? '' : 's')].filter(Boolean).join(' · '), href: '#reports' }); });
-  const w = { crit: 0, warn: 1, info: 2 }; return out.sort((a, b) => w[a.lvl] - w[b.lvl]);
+  // Most urgent first; among ROAS alerts, the lowest ROAS first.
+  const w = { crit: 0, warn: 1, info: 2 }; return out.sort((a, b) => w[a.lvl] - w[b.lvl] || (a.rank ?? -1) - (b.rank ?? -1));
 }
 
 /* ── Charts ─────────────────────────────────────────────────────────── */
@@ -490,7 +495,7 @@ VIEWS.overview = () => {
   ${ru ? gapNote(clientList().map(c => c.id), PR) : ''}${kpis}
   <div class="grid g21"><div class="card">${mid && !can('tasks') ? `<h3>On your plate <span>${myOpen.length}</span></h3><div class="list" style="margin-bottom:22px">${myOpen.slice(0, 6).map(x => taskRow(x)).join('') || '<div class="empty">Nothing assigned to you.</div>'}</div>` : ''}<h3>Today <span>${due.length + late.length}</span></h3><div class="list">${[...late, ...due].map(x => taskRow(x)).join('') || '<div class="empty">Nothing due today.</div>'}</div>
     ${week.length ? `<h3 style="margin-top:22px">Rest of this week <span>${week.length}</span></h3><div class="list">${week.slice(0, 7).map(x => taskRow(x)).join('')}</div>${week.length > 7 ? `<a class="pill sm" style="margin-top:10px" href="#calendar">${week.length - 7} more on the calendar</a>` : ''}` : ''}</div>
-  <div class="stack"><div class="card dark"><h3>Needs attention <span>${al.length}</span></h3>${al.slice(0, 7).map(a => `<button class="alert" data-a="go" data-h="${a.href}"><i class="${a.lvl}">${a.tag}</i><span>${esc(a.title)}<small>${esc(a.sub)}</small></span></button>`).join('') || '<p style="color:var(--grey)">All clear. Nothing needs attention.</p>'}</div>
+  <div class="stack"><div class="card dark"><h3>Needs attention <span>${al.length}</span></h3>${al.slice(0, UI.alAll ? al.length : 7).map(a => `<button class="alert" data-a="go" data-h="${a.href}"><i class="${a.lvl}">${a.tag}</i><span>${esc(a.title)}<small>${esc(a.sub)}</small></span></button>`).join('') || '<p style="color:var(--grey)">All clear. Nothing needs attention.</p>'}${al.length > 7 ? `<button class="pill sm al-more" data-a="alAll">${UI.alAll ? 'Show fewer' : 'Show all ' + al.length}</button>` : ''}</div>
     <div class="card"><h3>This week by person <span>open assignments</span></h3><div class="list">${load || '<div class="empty">Add teammates to see who has room.</div>'}</div></div></div></div>
   ${sec('Clients', '02', '', 'sub')}
   ${P || $$m ? `<div class="row" style="justify-content:space-between;margin-bottom:10px"><span class="row">${rangeBar(TR)}</span><small style="color:var(--muted)">${P ? 'Ad spend, revenue and ROAS' : 'Ad spend'} for this range</small></div>${gapNote(clientList().map(c => c.id), TR)}` : ''}
@@ -545,6 +550,7 @@ VIEWS.calendar = () => {
 ACT.calNav = el => { const c = UI.cal, d = +el.dataset.d, cur = isDate(c.cursor) ? pd(c.cursor) : new Date(); c.cursor = d === 0 ? null : iso(c.mode === 'month' ? new Date(cur.getFullYear(), cur.getMonth() + d, 1) : addD(cur, d * 7)); render(true); };
 ACT.calMode = el => { UI.cal.mode = el.dataset.m; render(true); };
 CHG.calF = el => { UI.cal[el.dataset.k] = el.value; render(true); };
+ACT.alAll = () => { UI.alAll = !UI.alAll; render(true); };
 ACT.calType = el => { UI.cal.type = UI.cal.type === el.dataset.k ? '' : el.dataset.k; render(true); };
 ACT.day = el => { const k = el.dataset.date, list = taskList().filter(x => x.date === k); modal(`<h2>${fD(k, { weekday: 'long', month: 'long', day: 'numeric' })}</h2><div class="card"><div class="list">${list.map(x => taskRow(x)).join('')}</div></div><div class="row" style="margin-top:14px;justify-content:flex-end">${can('tasks') ? `<button class="btn plus" data-a="newtask" data-date="${k}">New assignment</button>` : ''}</div>`); };
 

@@ -150,6 +150,10 @@ HQ installs as a desktop app (PWA). `/hq/manifest.webmanifest` and `/hq/sw.js` a
 
 A pill under the sidebar logo picks a teammate (`UI.scope`, kept in localStorage `pacehq.scope`, per browser). Then `clientList()` returns only clients where they are the account lead or on the account team, and `taskList()` only work on those clients plus anything assigned to them, so every page that reads those (Overview, Calendar, Clients, Board, Reports, alerts, nav counts) narrows with it. A second pill lists their clients. Pickers and lookups use `allClients()`, so a new assignment can still go to any client. A bar on each page says who you are filtered to, with Show everyone.
 
+## Needs attention: ROAS floor
+
+`clientAlerts` raises a red ROAS alert when a client's paid ROAS over the last 7 synced days is under `ROAS_FLOOR` (2.5x), with at least `ROAS_MIN_SPEND` ($100) spent that week; email-only clients never trip it. It replaces the week-over-week ROAS warning for that client. Alerts sort by level, then lowest ROAS first; the Overview card shows 7 with Show all (`UI.alAll`).
+
 ## Assignment type colors
 
 Each type has one color (`TCOL` in app.js): Launch red, Creative purple, Media blue, Email & SMS teal, Report amber, Meeting pink, Admin grey. Calendar chips are tinted with it and carry a bar in it (`--tc`); a color key above the calendar (`.tkey`, `ACT.calType`) doubles as the type filter; board cards show a dot. Overdue is a red dot on the chip's corner. Google Calendar events get Google's nearest event color (`GCOLOR` in hq-gcal.ts). Change both maps together.

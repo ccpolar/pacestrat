@@ -695,3 +695,5 @@ button.tag.chf:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .kl-desc a{color:inherit;text-decoration:underline;text-underline-offset:2px}
 .kl-row.done .kl-desc{opacity:.5}
 @media (max-width:640px){.kl-add .kl-dt{order:3}}
+.card.dark .al-more{margin-top:12px;background:transparent;color:var(--light);border-color:rgba(237,237,235,.3)}
+.card.dark .al-more:hover{border-color:var(--light)}
