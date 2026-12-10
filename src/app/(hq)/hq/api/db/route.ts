@@ -1,6 +1,7 @@
 import { headers } from 'next/headers'
 
-import { canWrite, hqSession, isOwner, json, loadDocs, parsePath, readable, revOf, writeDoc } from '@/lib/hq'
+import { canWrite, hqSession, isOwner, json, loadDocs, parsePath, readable, revOf, seatOf, writeDoc } from '@/lib/hq'
+import { notifyChange } from '@/lib/hq-notify'
 import { syncSoon } from '@/lib/hq-gcal'
 
 export const dynamic = 'force-dynamic'
@@ -29,6 +30,7 @@ export async function PUT(req: Request) {
   const docs = await loadDocs(payload)
   if (!canWrite(user, docs, body.path, body.data)) return json({ code: 'invalid_argument', message: 'Not allowed' }, 403)
   await writeDoc(payload, docs, body.path, body.data)
+  notifyChange(payload, docs, body.path, body.data, seatOf(user, docs))
   syncSoon(payload, [body.path], new URL(req.url).origin)
   return json({ ok: true })
 }
@@ -42,6 +44,7 @@ export async function DELETE(req: Request) {
   const docs = await loadDocs(payload)
   if (!canWrite(user, docs, path!, null)) return json({ code: 'invalid_argument', message: 'Not allowed' }, 403)
   await writeDoc(payload, docs, path!, null)
+  notifyChange(payload, docs, path!, null, seatOf(user, docs))
   syncSoon(payload, [path!], new URL(req.url).origin)
   return json({ ok: true })
 }
@@ -56,7 +59,8 @@ export async function POST(req: Request) {
   const entries = Object.entries(body.docs).filter(([p, d]) => parsePath(p) && isObj(d)) as [string, Record<string, unknown>][]
   const docs = await loadDocs(payload)
   if (body.replace) {
-    for (const path of docs.keys()) if (!(path in body.docs)) await writeDoc(payload, docs, path, null)
+    // Everyone's notifications stay: they aren't part of the workspace being replaced.
+    for (const path of docs.keys()) if (!(path in body.docs) && !path.startsWith('inbox/')) await writeDoc(payload, docs, path, null)
   }
   for (const [path, data] of entries) await writeDoc(payload, docs, path, data)
   syncSoon(payload, [...docs.keys(), ...entries.map(([p]) => p)], new URL(req.url).origin)

@@ -8,6 +8,7 @@ import type { Payload } from 'payload'
 
 import { canWrite, claudeBlock, hasPerm, isOwner, loadDocs, seatOf, writeDoc, type HqUser } from './hq'
 import { syncSoon } from './hq-gcal'
+import { notifyChange } from './hq-notify'
 
 type Docs = Awaited<ReturnType<typeof loadDocs>>
 type D = Record<string, any>
@@ -130,6 +131,7 @@ async function save(ctx: Ctx, path: string, data: D, what: string) {
   delete data.example
   if (!canWrite(ctx.user, ctx.docs, path, data)) fail(`Your role in Pace HQ doesn't allow ${what}.`)
   await writeDoc(ctx.payload, ctx.docs, path, data)
+  notifyChange(ctx.payload, ctx.docs, path, data, seatOf(ctx.user, ctx.docs))
   syncSoon(ctx.payload, [path])
 }
 

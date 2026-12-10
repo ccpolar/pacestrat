@@ -6,7 +6,7 @@ import { getPayload, type Payload } from 'payload'
 
 import { isAdminUser, isHqUser } from './access'
 
-export const HQ_COLS = ['team', 'roles', 'claims', 'people', 'clients', 'tasks', 'reports', 'integrations', 'metrics', 'kill'] as const
+export const HQ_COLS = ['team', 'roles', 'claims', 'people', 'clients', 'tasks', 'reports', 'integrations', 'metrics', 'kill', 'inbox'] as const
 export type HqCol = (typeof HQ_COLS)[number]
 type Json = Record<string, unknown>
 export type HqUser = { id: number | string; email: string; name?: string | null; accountType?: string | null; collection?: string }
@@ -82,9 +82,11 @@ export function claudeBlock(user: HqUser, docs: Docs): string | null {
 export function readable(user: HqUser, docs: Docs) {
   const out: Record<string, Json> = {}
   const linked = isOwner(user) || seatOf(user, docs) !== null
-  const uid = String(user.id)
+  const uid = String(user.id), seat = seatOf(user, docs)
   for (const [path, d] of docs) {
     if (!linked && !(path.startsWith('team/') || path.startsWith('roles/') || path === 'claims/' + uid)) continue
+    // Notifications: each person sees only their own, owners included.
+    if (path.startsWith('inbox/') && (!seat || d.data.to !== seat)) continue
     out[path] = d.data
   }
   return out
@@ -111,6 +113,12 @@ export function canWrite(user: HqUser, docs: Docs, path: string, after: Json | n
   // Kill List: only the people a to-do is for may check it off or reopen it (anyone, if it's for no one). Owners too.
   // With several people, each checks off their own part (doneWho); it's done once everyone has.
   // Editing who it's for may carry marks over, but never adds or removes anyone else's.
+  // Notifications are made by the server. Their person may mark one read or unread, or clear it; nothing else.
+  if (p.col === 'inbox') {
+    const seat = seatOf(user, docs)
+    if (!before0 || !seat || before0.to !== seat) return false
+    return after === null || (typeof after.read === 'boolean' && without(before0, ['read']) === without(after, ['read']))
+  }
   if (p.col === 'kill' && before0 && after) {
     const whoOf = (d: Json) => (Array.isArray(d.who) ? d.who : [d.who]).filter(Boolean).map(String)
     const whoB = whoOf(before0), whoA = whoOf(after), seat = seatOf(user, docs) ?? ''

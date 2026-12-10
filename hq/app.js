@@ -2,7 +2,7 @@
 'use strict';
 /* ── Basics ─────────────────────────────────────────────────────────── */
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const COLS = ['team', 'roles', 'claims', 'people', 'clients', 'tasks', 'reports', 'integrations', 'metrics', 'kill'];
+const COLS = ['team', 'roles', 'claims', 'people', 'clients', 'tasks', 'reports', 'integrations', 'metrics', 'kill', 'inbox'];
 const S = Object.fromEntries(COLS.map(c => [c, {}]));
 const UI = { route: 'overview', client: null, tab: 'performance', loaded: false, sync: 'connecting', hideNotice: false,
   cal: { mode: 'month', cursor: null, who: '', client: '', type: '' }, board: { who: '', client: '' }, openInt: {}, ai: { msgs: [], busy: false } };
@@ -327,7 +327,7 @@ function draw() {
   const cb = $('#claudeBtn'); if (cb) cb.hidden = !can('ai') || (!isOwner() && !meId());
   maybeWelcome();
   $$('.nav a[data-r=reports]').forEach(a => { a.hidden = !can('perf'); });
-  drawPages(here); appChrome(here);
+  drawPages(here); appChrome(here); drawBell();
   const mid = meId(), r = mid && roleOf(mid);
   $('#who').dataset.a = meId() ? 'profile' : ''; $('#who').classList.toggle('link', !!meId());
   $('#who').textContent = !ME.known ? '' : ME.owner ? 'You own this page' + (mid ? ' · ' + (tname(mid)) : '') : mid ? `${tname(mid)} · ${r ? r.name : 'No role'}` : 'Not linked to a teammate';
@@ -450,8 +450,78 @@ document.addEventListener('change', e => { const el = e.target.closest('[data-c]
 document.addEventListener('submit', e => { e.preventDefault(); const f = e.target, fn = FORMS[f.dataset.f]; if (fn) { if (f.dataset.f !== 'report' ? !allowed(f.dataset.f) : !can('reports')) return toast(NOPE); fn(Object.fromEntries(new FormData(f)), f); } });
 document.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); ACT.palette(); }
-  else if (e.key === 'Escape') { if (document.body.classList.contains('pages-open')) { pages(false); $('.tb-chip').focus(); } else if (document.body.classList.contains('menu-open')) menu(false); else if ($('#modal').innerHTML) closeModal(); else if ($('#drawer').innerHTML) ACT.closeAsk(); }
+  else if (e.key === 'Escape') { if (NT.open) bell(false, true); else if (document.body.classList.contains('pages-open')) { pages(false); $('.tb-chip').focus(); } else if (document.body.classList.contains('menu-open')) menu(false); else if ($('#modal').innerHTML) closeModal(); else if ($('#drawer').innerHTML) ACT.closeAsk(); }
 });
+/* ── Notifications: the bell in the top left ─────────────────────────────
+   The server writes them (src/lib/hq-notify.ts): inbox/<id> = { to, kind, title, sub, href, at, by, read },
+   and each person only ever receives their own. Here: the unread count on the bell, the list,
+   marking read, and (opt-in) desktop alerts for new ones while the app is in the background. */
+const NT = { open: false, unread: false, seen: null, alerts: false };
+try { NT.alerts = localStorage.getItem('pacehq.alerts') === '1' && 'Notification' in window && Notification.permission === 'granted'; } catch (e) {}
+window.paceBgPoll = NT.alerts;
+const NKIND = { task: ['Assignment', '#B9B9B6'], kill: ['Kill List', '#D99A0B'], client: ['Client', '#3F5BD9'], roas: ['ROAS', '#EF4136'], 'roas-ok': ['ROAS', '#2E9E5B'], report: ['Report', '#0B8FA8'], 'report-fail': ['Report', '#EF4136'] };
+const inbox = () => Object.entries(S.inbox).map(([id, n]) => ({ ...n, id })).filter(n => !meId() || n.to === meId()).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+function bell(open, refocus) {
+  NT.open = open; const p = $('#inbox');
+  $$('.bell').forEach(b => b.setAttribute('aria-expanded', open));
+  if (!open) { p.hidden = true; if (refocus) { const b = $$('.bell').find(x => x.offsetParent); b && b.focus(); } return; }
+  menu(false); pages(false); p.hidden = false; drawInbox(); placeInbox();
+}
+function placeInbox() {
+  const b = $$('.bell').find(x => x.offsetParent), p = $('#inbox'); if (!b || p.hidden) return;
+  const r = b.getBoundingClientRect(), w = Math.min(400, innerWidth - 20);
+  p.style.width = w + 'px'; p.style.top = Math.round(r.bottom + 8) + 'px'; p.style.left = Math.round(Math.max(10, Math.min(r.left - 8, innerWidth - w - 10))) + 'px';
+}
+addEventListener('resize', placeInbox);
+function drawBell() {
+  const list = inbox(), n = list.filter(x => !x.read).length;
+  $$('.bell').forEach(b => { b.classList.toggle('has', n > 0); b.setAttribute('aria-label', n ? `Notifications, ${n} unread` : 'Notifications'); });
+  $$('.bell-n').forEach(x => { x.hidden = !n; x.textContent = n > 99 ? '99+' : n; });
+  if (NT.open) drawInbox();
+  alertNew(list);
+}
+function drawInbox() {
+  const all = inbox(), list = NT.unread ? all.filter(x => !x.read) : all, n = all.filter(x => !x.read).length;
+  const perm = 'Notification' in window ? Notification.permission : 'unsupported';
+  const row = x => { const k = NKIND[x.kind] || ['Update', 'var(--grey)'];
+    return `<div class="nt${x.read ? '' : ' new'}"><button class="nt-go" data-a="ntGo" data-id="${esc(x.id)}"><i style="--nc:${k[1]}">${esc(k[0])}</i><span><b>${esc(x.title)}</b>${x.sub ? `<small>${esc(x.sub)}</small>` : ''}<em>${esc(ago(x.at))}</em></span></button><button class="nt-dot" data-a="ntRead" data-id="${esc(x.id)}" title="${x.read ? 'Mark unread' : 'Mark read'}" aria-label="${x.read ? 'Mark unread' : 'Mark read'}: ${esc(x.title)}"></button></div>`; };
+  $('#inbox').innerHTML = `<header><b>Notifications</b><span class="row">${n ? '<button class="nt-link" data-a="ntAll">Mark all read</button>' : ''}<button class="icon" data-a="bellClose" aria-label="Close">×</button></span></header>
+    <div class="nt-tabs" role="tablist"><button role="tab" aria-selected="${!NT.unread}" class="${NT.unread ? '' : 'on'}" data-a="ntTab" data-v="">All</button><button role="tab" aria-selected="${NT.unread}" class="${NT.unread ? 'on' : ''}" data-a="ntTab" data-v="1">Unread${n ? ` <em>${n}</em>` : ''}</button></div>
+    <div class="nt-list">${!meId() ? '<div class="nt-empty"><b>Nothing here yet</b>Notifications go to your seat on the team. Once your login is linked to it, they show up here.</div>' : list.length ? list.map(row).join('') : `<div class="nt-empty"><b>${NT.unread ? 'All caught up' : 'No notifications yet'}</b>You hear here when you're given an assignment or a Kill List to-do, when a client is added or handed to you, when one of your clients' ROAS drops under ${ROAS_FLOOR}x, and when their reports go out.</div>`}</div>
+    <footer>${perm === 'unsupported' ? '<span></span>' : `<button class="nt-link" data-a="ntAlerts">${NT.alerts ? 'Desktop alerts on' : perm === 'denied' ? 'Desktop alerts blocked' : 'Turn on desktop alerts'}</button>`}${all.some(x => x.read) ? '<button class="nt-link" data-a="ntClear">Clear read</button>' : ''}</footer>`;
+}
+// New unread notifications since this window opened: a desktop alert when the app is in the background, a toast when it's in front.
+function alertNew(list) {
+  if (!UI.loaded || !meId()) return;
+  const unread = list.filter(x => !x.read);
+  if (!NT.seen) { NT.seen = new Set(list.map(x => x.id)); return; }
+  const fresh = unread.filter(x => !NT.seen.has(x.id)); list.forEach(x => NT.seen.add(x.id));
+  if (!fresh.length) return;
+  if (document.hidden || !document.hasFocus()) {
+    if (NT.alerts && navigator.serviceWorker) navigator.serviceWorker.ready.then(reg => fresh.slice(0, 4).forEach(x => reg.showNotification(x.title, { body: x.sub || '', tag: 'hq-' + x.id, data: { href: x.href || '' }, icon: '/hq-app/icon-192.png', badge: '/hq-app/icon-192.png' }))).catch(() => {});
+  } else if (!NT.open) toast(fresh.length === 1 ? fresh[0].title : `${fresh.length} new notifications`);
+}
+// Clicking a desktop alert: the service worker brings this window forward and says where to go.
+if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', e => { if (e.data && typeof e.data.hqGo === 'string') { bell(false); if (e.data.hqGo) go(e.data.hqGo); } });
+ACT.bell = () => bell(!NT.open);
+ACT.bellClose = () => bell(false, true);
+ACT.ntTab = el => { NT.unread = !!el.dataset.v; drawInbox(); };
+ACT.ntGo = el => { const id = el.dataset.id, x = S.inbox[id]; if (!x) return; if (!x.read) edit('inbox', id, d => { d.read = true; }, true); bell(false); if (x.href) go(x.href); };
+ACT.ntRead = el => { const id = el.dataset.id; if (S.inbox[id]) edit('inbox', id, d => { d.read = !d.read; }, true); };
+ACT.ntAll = async () => { const ids = inbox().filter(x => !x.read).map(x => x.id); ids.forEach(id => { S.inbox[id] = { ...S.inbox[id], read: true }; }); render(true);
+  try { await window.paceInbox.readAll(); } catch (e) { toast('That didn\'t save. Check your connection and try again.'); } };
+ACT.ntClear = async () => { inbox().filter(x => x.read).forEach(x => delete S.inbox[x.id]); render(true);
+  try { await window.paceInbox.clear(); } catch (e) { toast('That didn\'t save. Check your connection and try again.'); } };
+ACT.ntAlerts = async () => {
+  if (NT.alerts) { NT.alerts = false; try { localStorage.removeItem('pacehq.alerts'); } catch (e) {} window.paceBgPoll = false; toast('Desktop alerts are off.'); return drawInbox(); }
+  if (Notification.permission === 'denied') return toast('Your browser is blocking alerts from Pace HQ. Allow notifications for pacestrat.com in its site settings, then try again.');
+  const p = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission().catch(() => 'denied');
+  if (p !== 'granted') { toast('Desktop alerts stay off.'); return drawInbox(); }
+  NT.alerts = true; window.paceBgPoll = true; try { localStorage.setItem('pacehq.alerts', '1'); } catch (e) {}
+  toast('Desktop alerts are on. New notifications pop up even while Pace HQ is in the background.'); drawInbox();
+};
+// Outside the panel closes it. The path is read as dispatched: a button inside may already have been redrawn away.
+document.addEventListener('click', e => { if (NT.open && !e.composedPath().some(n => n.id === 'inbox' || (n.classList && n.classList.contains('bell')))) bell(false); });
 document.addEventListener('toggle', e => { const d = e.target; if (d.dataset && d.dataset.int) UI.openInt[d.dataset.int] = d.open; }, true);
 const picked = (form, name) => $$(`input[name="${name}"]:checked`, form).map(i => i.value);
 

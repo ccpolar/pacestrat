@@ -4,6 +4,7 @@ import type { Payload } from 'payload'
 import { loadDocs, writeDoc } from './hq'
 import { klaviyoFor } from './hq-klaviyo'
 import { mailReady, sendMail } from './hq-mail'
+import { notifyReport } from './hq-notify'
 import { key as windsorKey, windsorData, type Con, windsorFields } from './hq-windsor'
 
 /* Scheduled client reports. A report (reports/<id> in the workspace) has a
@@ -235,11 +236,13 @@ export async function sendReport(payload: Payload, id: string, opts: { scheduled
     if (!sent.ok) throw new Error('The email service said: ' + sent.error)
     const entry = { at, ok: true, to: b.to, period: b.label, view: b.view, ...(b.deckUrl ? { deck: b.deckUrl } : {}), scheduled: !!opts.scheduled, by: opts.by || null }
     await note(entry, !!opts.scheduled)
+    await notifyReport(payload, id, { ok: true, to: b.to }, !!opts.scheduled, opts.by).catch(e => console.error('[hq notify]', e))
     return { ...entry, ok: true as const }
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e)
     // A failed scheduled send keeps its date, so the next hourly run tries again.
     await note({ at, ok: false, error, scheduled: !!opts.scheduled, by: opts.by || null }, false)
+    await notifyReport(payload, id, { ok: false, error }, !!opts.scheduled, opts.by).catch(x => console.error('[hq notify]', x))
     return { ok: false as const, at, error }
   }
 }

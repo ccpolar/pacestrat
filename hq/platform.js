@@ -69,8 +69,10 @@
     }
     schedule();
   }
-  const schedule = (ms = POLL_MS) => { clearTimeout(timer); if (!document.hidden) timer = setTimeout(poll, ms); };
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); else clearTimeout(timer); });
+  // Hidden: no polling, unless desktop alerts are on (window.paceBgPoll, set by app.js); then every 2 minutes, so notifications still arrive.
+  const BG_MS = 120000;
+  const schedule = (ms = POLL_MS) => { clearTimeout(timer); if (!document.hidden) timer = setTimeout(poll, ms); else if (window.paceBgPoll) timer = setTimeout(poll, BG_MS); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); else schedule(); });
   window.addEventListener('focus', () => { if (docs) poll(); });
 
   async function write(path, data) {
@@ -143,6 +145,11 @@
     list: async () => ({ assets: [], usage: {} }),
     delete: async id => { await fetch('/api/hq-files/' + encodeURIComponent(id), { method: 'DELETE', credentials: 'same-origin' }); },
   });
+  /* Notifications, all at once (one at a time is a normal db write) */
+  window.paceInbox = {
+    readAll: async () => { await api('/hq/api/inbox', { method: 'POST', body: JSON.stringify({ read: true }) }); rev = ''; await poll(); },
+    clear: async () => { await api('/hq/api/inbox', { method: 'POST', body: JSON.stringify({ clear: true }) }); rev = ''; await poll(); },
+  };
   window.paceAssetUrl = id => '/hq/api/file/' + encodeURIComponent(id);
 
   /* ── the interface app.js expects ── */

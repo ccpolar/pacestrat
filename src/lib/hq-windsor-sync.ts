@@ -2,6 +2,7 @@ import type { Payload } from 'payload'
 
 import { loadDocs, writeDoc } from './hq'
 import { localNow } from './hq-reports'
+import { notifyRoas } from './hq-notify'
 import { key, rows, windsor, windsorFields, WindsorError, type Con } from './hq-windsor'
 
 /* The hourly Windsor.ai sync (netlify/functions/hq-windsor.mts → /hq/api/windsor/run).
@@ -111,9 +112,12 @@ export async function syncWindsor(payload: Payload, budgetMs = 20000) {
   }
 
   const n = Object.keys(per).length
+  // New numbers: tell a client's people if it just dropped under the ROAS floor (or got back over it).
+  let roas: unknown = null
+  if (n) try { roas = await notifyRoas(payload) } catch (e) { console.error('[hq notify roas]', e) }
   await noteRun(payload, { at: now, ok: !waiting.length, clients: n, rows: rowsIn, ...(waiting.length ? { waiting } : {}), ...(errors.length ? { errors: errors.slice(0, 3) } : {}), notes: notes.slice(0, 6) },
     { ...(n ? { lastSync: now, lastResult: { ok: true, clients: n, rows: rowsIn, notes: notes.slice(0, 6), auto: true } } : {}), ...(fieldsFixed ? { fields } : {}) })
-  return { clients: n, rows: rowsIn, waiting, errors, ms: Date.now() - t0 }
+  return { clients: n, rows: rowsIn, waiting, errors, roas, ms: Date.now() - t0 }
 }
 
 /** Records the hourly run on integrations/windsor (lastAuto), re-read so a change made meanwhile isn't lost. */

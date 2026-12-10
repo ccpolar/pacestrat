@@ -180,6 +180,21 @@ Client pages have an Integrations tab (Meta, Google, Pinterest through Windsor: 
 
 Each report has a style, `view`: **stat** (the numbers in the email) or **presentation** (the email adds a button to the full PACE deck). A presentation send saves that period’s daily numbers at `deck/<sha256 of a random token>` (`col: secret`, never loaded into the workspace) and links `/report/<token>` (`src/app/(hq)/report/[token]/route.ts`, `hq/report.html`), which draws the deck with `hq/deck.js` and offers the PDF in the browser. Sent links last 90 days, preview links one day; the hourly run deletes expired ones. The deck never shows goals, fees or pacing.
 
+## Notifications (the bell)
+
+The bell beside the wordmark (sidebar on desktop, top bar on phones) opens a panel with All and Unread tabs. Clicking a notification opens its page and marks it read. The dot beside each one toggles read or unread, and the panel also has Mark all read, Clear read and an opt-in "Turn on desktop alerts". When a new notification arrives while the window is in front, a toast shows. With desktop alerts on (`localStorage pacehq.alerts`), a system notification pops up while the app is in the background. `window.paceBgPoll` keeps `platform.js` polling every 2 minutes while hidden so those still arrive. Clicking a system notification goes through the service worker (`notificationclick` in `src/app/(hq)/hq/sw.js/route.ts`), which focuses the app and posts `{ hqGo: href }`.
+
+Each notification is the document `inbox/{id}` = `{ to (team id), kind, title, sub, href, at, by, read }`. The server writes them in `src/lib/hq-notify.ts`, after the response, and never tells the person who made a change. `readable()` sends each person only their own, owners included, and `canWrite()` lets that person change only `read` or delete it. `POST /hq/api/inbox` `{ read: true }` or `{ clear: true }` handles them all at once. Each person keeps the newest 150 notifications, at most 60 days old. The owner's bulk replace in the db route leaves inbox documents alone.
+
+Who hears what:
+- **Assignments.** On create, the people on the assignment. People added later. When the date moves, the people on it. Status set to In review: the people on it and the client's lead. Status set to Done: the people on it. On delete, the people who were on it.
+- **Kill List.** On create, the people it's for. People added later. Once it's done, whoever added it (`by`).
+- **Clients.** A new client: the whole team. A new lead, or someone added to the client's team: that person.
+- **ROAS.** After each hourly Windsor sync (`notifyRoas`), using the same test as the red alert: 7-day paid ROAS under 2.5x on at least $100. The client's lead and team hear (the whole team if nobody is set) when it drops under, and again when it's back over. `notify/roas` (`col: secret`) remembers which clients are under, so nobody hears twice.
+- **Reports.** After a send, or a failed send, the client's people hear about it. The teammate who pressed Send now doesn't.
+
+Hooks: the db route PUT and DELETE, and `save()` in `hq-mcp.ts`, call `notifyChange`. `syncWindsor` calls `notifyRoas`. `sendReport` calls `notifyReport`. A new rule goes in `notesFor()`.
+
 ## Next steps
 
 1. **Ask Claude inside HQ**: the in-app drawer still needs `/hq/api/claude` calling the Anthropic API with a server key (billed per use), plus `sample(input, { onText })` in `platform.js`. Teammates can already use HQ from their own Claude through the connector above.
