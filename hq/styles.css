@@ -362,9 +362,12 @@ table.wmap td{padding-right:10px}table.wmap select.in{min-width:170px;padding:7p
 .inbox .icon{background:transparent;border-color:var(--line-dark);color:var(--light)}
 .nt-link{font-size:12.5px;color:rgba(237,237,235,.72);padding:4px 2px;text-decoration:underline;text-underline-offset:3px;text-decoration-color:rgba(237,237,235,.3)}
 .nt-link:hover{color:var(--light)}
-.nt-tabs{display:flex;gap:4px;padding:0 14px 10px;border-bottom:1px solid var(--line-dark)}
+.nt-tabs{display:flex;align-items:center;gap:4px;padding:0 14px 10px;border-bottom:1px solid var(--line-dark)}
 .nt-tabs button{font-size:12.5px;padding:6px 11px;border-radius:999px;color:rgba(237,237,235,.62);border:1px solid transparent}
 .nt-tabs button.on{color:var(--light);border-color:var(--line-dark);background:var(--glass)}
+.nt-who{margin-left:auto;position:relative}
+.nt-who select{appearance:none;-webkit-appearance:none;font:inherit;font-size:12.5px;color:var(--light);background:var(--glass) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%23EDEDEB' stroke-width='1.4'/%3E%3C/svg%3E") no-repeat right 9px center/11px;border:1px solid var(--line-dark);border-radius:999px;padding:6px 28px 6px 12px;max-width:150px;cursor:pointer}
+.nt-who select option{color:#171717}
 .nt-tabs em{font-style:normal;color:var(--accent);margin-left:3px}
 .nt-list{overflow:auto;overscroll-behavior:contain;flex:1;min-height:0}
 .nt{display:flex;align-items:flex-start;border-bottom:1px solid var(--line-dark)}

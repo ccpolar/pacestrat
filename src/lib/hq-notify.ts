@@ -6,18 +6,24 @@ import type { Payload } from 'payload'
 import { loadDocs, writeDoc } from './hq'
 
 /* Notifications: the bell in Pace HQ's top left.
-   Each one is a document, inbox/<id> = { to, kind, title, sub, href, at, by, read },
+   Each one is a document, inbox/<id> = { to, kind, title, sub, href, at, by, about, read },
    for one team seat. Only that seat reads it (readable in hq.ts) and only that seat
    marks it read or clears it (canWrite in hq.ts, and /hq/api/inbox).
 
+   Everyone on the team hears about everything. Each event is written once per
+   seat, worded for that person ("assigned you"). Whoever made the change gets it
+   already read, so it's in their list but never counts as new. `about` lists the
+   people the event concerns, and `by` who made it; the panel's person filter uses both.
+
    They are made here, on the server, after a change is saved (the db route and
    Claude's tools call notifyChange), after the hourly Windsor sync (notifyRoas) and
-   after a report goes out (notifyReport). The person who made a change is never
-   told about it. Keep the rules in step with hq/CURSOR.md. */
+   after a report goes out (notifyReport). Keep the rules in step with hq/CURSOR.md. */
 
 type Json = Record<string, unknown>
 type Docs = Awaited<ReturnType<typeof loadDocs>>
-export type Note = { to: string; kind: string; title: string; sub?: string; href?: string; by?: string | null }
+export type Note = { to: string; kind: string; title: string; sub?: string; href?: string; by?: string | null; about?: string[]; read?: boolean }
+/** One event, before it's written for each person: title and sub may depend on who reads them. */
+type Ev = { kind: string; about: string[]; href?: string; title: (to: string) => string; sub?: (to: string) => string }
 
 const KEEP = 150, DAYS = 60
 const ids = (v: unknown) => (Array.isArray(v) ? v : v ? [v] : []).filter(Boolean).map(String)
@@ -40,11 +46,21 @@ const fmtDay = (d: unknown) => {
   return new Date(Date.UTC(y, m - 1, day)).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })
 }
 const clientName = (docs: Docs, id: unknown) => str(dataOf(docs, 'clients/' + String(id || ''))?.name)
-/** The people on a client: its lead and team. Nobody set: the whole team. */
+/** The people on a client: its lead and team. */
 export function clientPeople(docs: Docs, cid: string) {
   const c = dataOf(docs, 'clients/' + cid)
-  const who = [...new Set([...ids(c?.lead), ...ids(c?.team)])].filter(s => docs.has('team/' + s))
-  return who.length ? who : seats(docs)
+  return [...new Set([...ids(c?.lead), ...ids(c?.team)])].filter(s => docs.has('team/' + s))
+}
+/** "you", "Sam", "you and Kai", "Sam, Kai and Olive", as read by `to`; "yourself" when `to` made the change. */
+function people(docs: Docs, list: string[], to: string, actor?: string | null) {
+  const n = [...new Set(list)].sort((a, b) => (a === to ? -1 : b === to ? 1 : 0)).map(s => (s === to ? (actor && to === actor ? 'yourself' : 'you') : first(nameOf(docs, s)) || 'someone'))
+  return n.length < 2 ? n[0] || '' : n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1]
+}
+
+/** Writes one event for every seat on the team: unread, except for the person who made it. */
+function expand(docs: Docs, evs: Ev[], actor: string | null): Note[] {
+  const all = seats(docs)
+  return evs.flatMap(e => all.map(to => ({ to, kind: e.kind, title: e.title(to), sub: e.sub?.(to), href: e.href, by: actor, about: [...new Set(e.about)], read: !!actor && to === actor })))
 }
 
 /** Writes notifications, then trims each person's list to the newest KEEP and the last DAYS days. */
@@ -53,10 +69,11 @@ export async function deliver(payload: Payload, notes: Note[], docs0?: Docs) {
   if (!list.length) return 0
   const docs = docs0 || (await loadDocs(payload)), at = new Date().toISOString()
   for (const n of list) {
-    const doc: Json = { to: n.to, kind: n.kind, title: n.title.slice(0, 200), at, read: false }
+    const doc: Json = { to: n.to, kind: n.kind, title: n.title.slice(0, 200), at, read: !!n.read }
     if (n.sub) doc.sub = n.sub.slice(0, 300)
     if (n.href) doc.href = n.href
     if (n.by) doc.by = n.by
+    if (n.about?.length) doc.about = n.about
     await writeDoc(payload, docs, 'inbox/' + randomBytes(8).toString('hex'), doc)
   }
   const cut = new Date(Date.now() - DAYS * 864e5).toISOString()
@@ -74,53 +91,58 @@ function later(job: () => Promise<unknown>) {
   try { after(run) } catch { void run() }
 }
 
-/** What a saved change should tell people. before is the document as it was (null: new), after as saved (null: deleted). */
+/** What a saved change should tell the team. before is the document as it was (null: new), after as saved (null: deleted). */
 export function notesFor(docs: Docs, path: string, before: Json | null, after: Json | null, actor: string | null): Note[] {
-  const [col, id] = path.split('/'), out: Note[] = []
-  const by = nameOf(docs, actor), who = by ? first(by) : 'Someone'
-  const add = (to: string[], n: Omit<Note, 'to'>) => [...new Set(to)].filter(s => s !== actor && docs.has('team/' + s)).forEach(s => out.push({ ...n, to: s, by: actor }))
-  if (!before && !after) return out
+  const [col, id] = path.split('/'), evs: Ev[] = []
+  if (!before && !after) return []
+  const byName = first(nameOf(docs, actor)) || 'Someone'
+  const W = (to: string) => (actor && to === actor ? 'You' : byName)
+  const P = (list: string[], to: string) => people(docs, list, to, actor)
+  const ev = (e: Ev) => evs.push({ ...e, about: e.about.filter(s => docs.has('team/' + s)) })
 
   if (col === 'tasks') {
     const d = (after || before)!, title = str(d.title) || 'An assignment', cn = clientName(docs, d.client)
     const where = [cn, fmtDay(d.date)].filter(Boolean).join(' · ')
     const href = d.client && after ? '#client-' + d.client : '#calendar'
     const wA = ids(after?.who), wB = ids(before?.who)
-    if (!before) add(wA, { kind: 'task', title: `${who} assigned you: ${title}`, sub: where, href })
-    else if (!after) add(wB, { kind: 'task', title: `${who} removed ${title}`, sub: where, href: '#calendar' })
+    if (!before) ev({ kind: 'task', about: wA, href, title: to => wA.length ? `${W(to)} assigned ${P(wA, to)}: ${title}` : `${W(to)} added ${title}`, sub: () => where })
+    else if (!after) ev({ kind: 'task', about: wB, href: '#calendar', title: to => `${W(to)} removed ${title}`, sub: () => where })
     else {
-      const added = wA.filter(x => !wB.includes(x)), stay = wA.filter(x => wB.includes(x))
-      add(added, { kind: 'task', title: `${who} added you to ${title}`, sub: where, href })
-      if (str(before.date) !== str(after.date) && isDate(after.date)) add(stay, { kind: 'task', title: `${title} moved to ${fmtDay(after.date)}`, sub: [cn, isDate(before.date) ? 'was ' + fmtDay(before.date) : ''].filter(Boolean).join(' · '), href })
+      const added = wA.filter(x => !wB.includes(x))
+      if (added.length) ev({ kind: 'task', about: added, href, title: to => `${W(to)} added ${P(added, to)} to ${title}`, sub: () => where })
+      if (str(before.date) !== str(after.date) && isDate(after.date)) ev({ kind: 'task', about: wA, href, title: () => `${title} moved to ${fmtDay(after.date)}`, sub: to => [cn, isDate(before.date) ? 'was ' + fmtDay(before.date) : '', 'by ' + (W(to) === 'You' ? 'you' : byName)].filter(Boolean).join(' · ') })
       if (str(before.status) !== str(after.status) && after.status === 'review') {
         const lead = ids(dataOf(docs, 'clients/' + String(after.client || ''))?.lead)
-        add([...stay, ...lead], { kind: 'task', title: `${title} is ready for review`, sub: [cn, 'by ' + who].filter(Boolean).join(' · '), href })
-      } else if (str(before.status) !== str(after.status) && after.status === 'done') add(stay, { kind: 'task', title: `${who} finished ${title}`, sub: where, href })
+        ev({ kind: 'task', about: [...wA, ...lead], href, title: () => `${title} is ready for review`, sub: to => [cn, 'by ' + (W(to) === 'You' ? 'you' : byName)].filter(Boolean).join(' · ') })
+      } else if (str(before.status) !== str(after.status) && after.status === 'done') ev({ kind: 'task', about: wA, href, title: to => `${W(to)} finished ${title}`, sub: () => where })
     }
   }
 
   if (col === 'kill') {
     const d = (after || before)!, text = str(d.text) || 'a to-do', wA = ids(after?.who), wB = ids(before?.who)
-    if (!before) add(wA, { kind: 'kill', title: `${who} put ${text} on your Kill List`, sub: str(d.note).slice(0, 140), href: '#kill' })
+    if (!before) ev({ kind: 'kill', about: wA, href: '#kill', title: to => `${W(to)} added ${text} to the Kill List`, sub: to => [wA.length ? 'For ' + P(wA, to) : 'For anyone', str(d.note).slice(0, 120)].filter(Boolean).join(' · ') })
     else if (after) {
-      add(wA.filter(x => !wB.includes(x)), { kind: 'kill', title: `${who} added you to ${text}`, sub: 'Kill List', href: '#kill' })
-      if (after.done && !before.done) add(ids(after.by), { kind: 'kill', title: `${text} is done`, sub: 'Kill List · checked off by ' + who, href: '#kill' })
+      const added = wA.filter(x => !wB.includes(x))
+      if (added.length) ev({ kind: 'kill', about: added, href: '#kill', title: to => `${W(to)} added ${P(added, to)} to ${text}`, sub: () => 'Kill List' })
+      if (after.done && !before.done) ev({ kind: 'kill', about: [...ids(after.by), ...wA], href: '#kill', title: () => `${text} is done`, sub: to => 'Kill List · checked off by ' + (W(to) === 'You' ? 'you' : byName) })
     }
   }
 
   if (col === 'clients' && after && !after.example) {
     const name = str(after.name) || 'A new client', href = '#client-' + id
-    if (!before) add(seats(docs), { kind: 'client', title: `New client: ${name}`, sub: `Added by ${who}`, href })
+    const lA = ids(after.lead), on = [...lA, ...ids(after.team)]
+    if (!before) ev({ kind: 'client', about: on, href, title: () => `New client: ${name}`, sub: to => [`Added by ${W(to) === 'You' ? 'you' : byName}`, lA.length ? 'lead ' + P(lA, to) : ''].filter(Boolean).join(' · ') })
     else {
-      const lA = ids(after.lead), lB = ids(before.lead)
-      add(lA.filter(x => !lB.includes(x)), { kind: 'client', title: `You're now the lead on ${name}`, sub: `Set by ${who}`, href })
-      add(ids(after.team).filter(x => !ids(before.team).includes(x) && !lA.includes(x)), { kind: 'client', title: `You were added to ${name}`, sub: `By ${who}`, href })
+      const newLead = lA.filter(x => !ids(before.lead).includes(x))
+      const joined = ids(after.team).filter(x => !ids(before.team).includes(x) && !lA.includes(x))
+      if (newLead.length) ev({ kind: 'client', about: newLead, href, title: to => `${W(to)} made ${P(newLead, to)} the lead on ${name}`, sub: () => 'Client' })
+      if (joined.length) ev({ kind: 'client', about: joined, href, title: to => `${W(to)} added ${P(joined, to)} to ${name}`, sub: () => 'Client team' })
     }
   }
-  return out
+  return expand(docs, evs, actor)
 }
 
-/** Called after a change is saved: works out who to tell, after the response goes out. */
+/** Called after a change is saved: works out what to tell the team, after the response goes out. */
 export function notifyChange(payload: Payload, docs: Docs, path: string, after: Json | null, actor: string | null) {
   const before = (docs.get(path)?.data as Json | undefined) ?? null
   const notes = notesFor(docs, path, before, after, actor)
@@ -130,7 +152,7 @@ export function notifyChange(payload: Payload, docs: Docs, path: string, after: 
 /* ── ROAS under the floor ───────────────────────────────────────────────
    Same test as the red alert in Needs attention (clientAlerts in hq/app.js):
    paid ROAS over the last 7 synced days under ROAS_FLOOR, on at least
-   ROAS_MIN_SPEND. People hear when a client drops under, and again when it
+   ROAS_MIN_SPEND. The team hears when a client drops under, and again when it
    recovers; secret doc notify/roas remembers who is under. */
 export const ROAS_FLOOR = 2.5, ROAS_MIN_SPEND = 100
 
@@ -152,36 +174,40 @@ export async function notifyRoas(payload: Payload) {
   const docs = await loadDocs(payload)
   const found = await payload.find({ collection: 'hq-docs', where: { path: { equals: ROAS_PATH } }, limit: 1, depth: 0, overrideAccess: true })
   const row = found.docs[0] as unknown as { id: number | string; data?: Json } | undefined
-  const was = (row?.data?.low || {}) as Record<string, number>, low: Record<string, number> = {}, notes: Note[] = []
+  const was = (row?.data?.low || {}) as Record<string, number>, low: Record<string, number> = {}, evs: Ev[] = []
   const usd = (n: number) => '$' + Math.round(n).toLocaleString('en-US')
   for (const [p, d] of docs) {
     if (!p.startsWith('clients/') || d.data.example || d.data.status === 'churned' || d.data.status === 'paused') continue
     const cid = p.slice(8), k = roas7(dataOf(docs, 'metrics/' + cid))
     if (!k) continue
-    const name = str(d.data.name) || 'A client', href = '#client-' + cid
+    const name = str(d.data.name) || 'A client', href = '#client-' + cid, about = clientPeople(docs, cid)
     if (k.s >= ROAS_MIN_SPEND && k.roas < ROAS_FLOOR) {
       low[cid] = Math.round(k.roas * 100) / 100
-      if (!(cid in was)) clientPeople(docs, cid).forEach(to => notes.push({ to, kind: 'roas', title: `${name} ROAS dropped to ${k.roas.toFixed(2)}x`, sub: `Under ${ROAS_FLOOR}x · last 7 days: ${usd(k.r)} revenue on ${usd(k.s)} spend`, href }))
+      if (!(cid in was)) evs.push({ kind: 'roas', about, href, title: () => `${name} ROAS dropped to ${k.roas.toFixed(2)}x`, sub: () => `Under ${ROAS_FLOOR}x · last 7 days: ${usd(k.r)} revenue on ${usd(k.s)} spend` })
     } else if (cid in was && k.s >= ROAS_MIN_SPEND) {
-      clientPeople(docs, cid).forEach(to => notes.push({ to, kind: 'roas-ok', title: `${name} ROAS is back to ${k.roas.toFixed(2)}x`, sub: `Over ${ROAS_FLOOR}x again over the last 7 days`, href }))
+      evs.push({ kind: 'roas-ok', about, href, title: () => `${name} ROAS is back to ${k.roas.toFixed(2)}x`, sub: () => `Over ${ROAS_FLOOR}x again over the last 7 days` })
     } else if (cid in was) low[cid] = was[cid] // too little spend to judge: no change
   }
   const data = { low, at: new Date().toISOString() }
   if (row) await payload.update({ collection: 'hq-docs', id: row.id, data: { data }, overrideAccess: true })
   else await payload.create({ collection: 'hq-docs', data: { path: ROAS_PATH, col: 'secret', data }, overrideAccess: true })
+  const notes = expand(docs, evs, null)
   await deliver(payload, notes, docs)
   return { low: Object.keys(low).length, sent: notes.length }
 }
 
-/** After a report goes out, or fails to: the client's people hear about it. */
+/** After a report goes out, or fails to: the team hears about it. */
 export async function notifyReport(payload: Payload, id: string, res: { ok: boolean; error?: string; to?: string[] }, scheduled: boolean, byName?: string) {
   const docs = await loadDocs(payload), r = dataOf(docs, 'reports/' + id)
   if (!r) return
   const cid = String(r.client || ''), cn = clientName(docs, cid), name = str(r.name) || 'Report'
-  const actorSeat = byName ? seats(docs).find(s => nameOf(docs, s) === byName || str(dataOf(docs, 'team/' + s)?.email).toLowerCase() === byName.toLowerCase()) : undefined
-  const to = (cid && docs.has('clients/' + cid) ? clientPeople(docs, cid) : seats(docs)).filter(s => s !== actorSeat)
-  const label = [cn, name].filter(Boolean).join(' · ')
-  await deliver(payload, to.map(s => res.ok
-    ? { to: s, kind: 'report', title: `${label} sent`, sub: `${scheduled ? 'Scheduled send' : 'Sent by ' + (actorSeat ? nameOf(docs, actorSeat) : byName)} · to ${(res.to || []).length} recipient${(res.to || []).length === 1 ? '' : 's'}`, href: '#reports' }
-    : { to: s, kind: 'report-fail', title: `${label} didn't send`, sub: String(res.error || 'Unknown error').slice(0, 200), href: '#reports' }), docs)
+  const actor = byName ? seats(docs).find(s => nameOf(docs, s) === byName || str(dataOf(docs, 'team/' + s)?.email).toLowerCase() === byName.toLowerCase()) ?? null : null
+  const label = [cn, name].filter(Boolean).join(' · '), n = (res.to || []).length, about = cid ? clientPeople(docs, cid) : []
+  const who = (to: string) => (actor && to === actor ? 'you' : actor ? first(nameOf(docs, actor)) : byName || 'someone')
+  const ev: Ev = res.ok
+    ? { kind: 'report', about, href: '#reports', title: () => `${label} sent`, sub: to => `${scheduled ? 'Scheduled send' : 'Sent by ' + who(to)} · to ${n} recipient${n === 1 ? '' : 's'}` }
+    : { kind: 'report-fail', about, href: '#reports', title: () => `${label} didn't send`, sub: () => String(res.error || 'Unknown error').slice(0, 200) }
+  // A failed send is news to whoever pressed the button too.
+  await deliver(payload, expand(docs, [ev], res.ok ? actor : null), docs)
 }
+

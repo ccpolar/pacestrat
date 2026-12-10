@@ -456,7 +456,7 @@ document.addEventListener('keydown', e => {
    The server writes them (src/lib/hq-notify.ts): inbox/<id> = { to, kind, title, sub, href, at, by, read },
    and each person only ever receives their own. Here: the unread count on the bell, the list,
    marking read, and (opt-in) desktop alerts for new ones while the app is in the background. */
-const NT = { open: false, unread: false, seen: null, alerts: false };
+const NT = { open: false, unread: false, seen: null, alerts: false, person: '' };
 try { NT.alerts = localStorage.getItem('pacehq.alerts') === '1' && 'Notification' in window && Notification.permission === 'granted'; } catch (e) {}
 window.paceBgPoll = NT.alerts;
 const NKIND = { task: ['Assignment', '#B9B9B6'], kill: ['Kill List', '#D99A0B'], client: ['Client', '#3F5BD9'], roas: ['ROAS', '#EF4136'], 'roas-ok': ['ROAS', '#2E9E5B'], report: ['Report', '#0B8FA8'], 'report-fail': ['Report', '#EF4136'] };
@@ -481,13 +481,17 @@ function drawBell() {
   alertNew(list);
 }
 function drawInbox() {
-  const all = inbox(), list = NT.unread ? all.filter(x => !x.read) : all, n = all.filter(x => !x.read).length;
+  // The person filter: what they did, or what was about them (assigned to them, their client, and so on).
+  if (NT.person && !S.team[NT.person]) NT.person = '';
+  const all = inbox(), mine = NT.person ? all.filter(x => x.by === NT.person || arr(x.about).includes(NT.person)) : all;
+  const list = NT.unread ? mine.filter(x => !x.read) : mine, n = all.filter(x => !x.read).length, nf = mine.filter(x => !x.read).length, mid = meId();
+  const whoSel = `<label class="nt-who"><select data-c="ntWho" aria-label="Show notifications for"><option value="">Everyone</option>${teamList().map(m => `<option value="${esc(m.id)}"${m.id === NT.person ? ' selected' : ''}>${m.id === mid ? 'You' : esc(m.name)}</option>`).join('')}</select></label>`;
   const perm = 'Notification' in window ? Notification.permission : 'unsupported';
   const row = x => { const k = NKIND[x.kind] || ['Update', 'var(--grey)'];
     return `<div class="nt${x.read ? '' : ' new'}"><button class="nt-go" data-a="ntGo" data-id="${esc(x.id)}"><i style="--nc:${k[1]}">${esc(k[0])}</i><span><b>${esc(x.title)}</b>${x.sub ? `<small>${esc(x.sub)}</small>` : ''}<em>${esc(ago(x.at))}</em></span></button><button class="nt-dot" data-a="ntRead" data-id="${esc(x.id)}" title="${x.read ? 'Mark unread' : 'Mark read'}" aria-label="${x.read ? 'Mark unread' : 'Mark read'}: ${esc(x.title)}"></button></div>`; };
   $('#inbox').innerHTML = `<header><b>Notifications</b><span class="row">${n ? '<button class="nt-link" data-a="ntAll">Mark all read</button>' : ''}<button class="icon" data-a="bellClose" aria-label="Close">×</button></span></header>
-    <div class="nt-tabs" role="tablist"><button role="tab" aria-selected="${!NT.unread}" class="${NT.unread ? '' : 'on'}" data-a="ntTab" data-v="">All</button><button role="tab" aria-selected="${NT.unread}" class="${NT.unread ? 'on' : ''}" data-a="ntTab" data-v="1">Unread${n ? ` <em>${n}</em>` : ''}</button></div>
-    <div class="nt-list">${!meId() ? '<div class="nt-empty"><b>Nothing here yet</b>Notifications go to your seat on the team. Once your login is linked to it, they show up here.</div>' : list.length ? list.map(row).join('') : `<div class="nt-empty"><b>${NT.unread ? 'All caught up' : 'No notifications yet'}</b>You hear here when you're given an assignment or a Kill List to-do, when a client is added or handed to you, when one of your clients' ROAS drops under ${ROAS_FLOOR}x, and when their reports go out.</div>`}</div>
+    <div class="nt-tabs" role="tablist"><button role="tab" aria-selected="${!NT.unread}" class="${NT.unread ? '' : 'on'}" data-a="ntTab" data-v="">All</button><button role="tab" aria-selected="${NT.unread}" class="${NT.unread ? 'on' : ''}" data-a="ntTab" data-v="1">Unread${nf ? ` <em>${nf}</em>` : ''}</button>${whoSel}</div>
+    <div class="nt-list">${!meId() ? '<div class="nt-empty"><b>Nothing here yet</b>Notifications go to your seat on the team. Once your login is linked to it, they show up here.</div>' : list.length ? list.map(row).join('') : `<div class="nt-empty"><b>${NT.unread ? 'All caught up' : NT.person ? 'Nothing for ' + (NT.person === mid ? 'you' : esc(tname(NT.person).split(' ')[0])) + ' yet' : 'No notifications yet'}</b>${NT.person ? 'Pick Everyone to see the whole team.' : `The whole team hears here when assignments, Kill List to-dos and clients are added or change hands, when a client's ROAS drops under ${ROAS_FLOOR}x, and when reports go out.`}</div>`}</div>
     <footer>${perm === 'unsupported' ? '<span></span>' : `<button class="nt-link" data-a="ntAlerts">${NT.alerts ? 'Desktop alerts on' : perm === 'denied' ? 'Desktop alerts blocked' : 'Turn on desktop alerts'}</button>`}${all.some(x => x.read) ? '<button class="nt-link" data-a="ntClear">Clear read</button>' : ''}</footer>`;
 }
 // New unread notifications since this window opened: a desktop alert when the app is in the background, a toast when it's in front.
@@ -506,6 +510,7 @@ if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message',
 ACT.bell = () => bell(!NT.open);
 ACT.bellClose = () => bell(false, true);
 ACT.ntTab = el => { NT.unread = !!el.dataset.v; drawInbox(); };
+CHG.ntWho = el => { NT.person = el.value; drawInbox(); const s = $('#inbox [data-c=ntWho]'); s && s.focus(); };
 ACT.ntGo = el => { const id = el.dataset.id, x = S.inbox[id]; if (!x) return; if (!x.read) edit('inbox', id, d => { d.read = true; }, true); bell(false); if (x.href) go(x.href); };
 ACT.ntRead = el => { const id = el.dataset.id; if (S.inbox[id]) edit('inbox', id, d => { d.read = !d.read; }, true); };
 ACT.ntAll = async () => { const ids = inbox().filter(x => !x.read).map(x => x.id); ids.forEach(id => { S.inbox[id] = { ...S.inbox[id], read: true }; }); render(true);
