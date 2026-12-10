@@ -642,16 +642,16 @@ VIEWS.kill = () => {
   const by = (id, pre) => tname(id) ? `${pre} ${esc(tname(id).split(' ')[0])} ` : pre + ' ';
   const multi = k => { const ps = kParts(k), n = ps.filter(p => p.on).length;
     return `<div class="kl-row multi${k.done ? ' done' : ''}"><span class="kl-prog${k.done ? ' all' : ''}" role="img" aria-label="${n} of ${ps.length} done"><i>${k.done ? '' : n + '/' + ps.length}</i></span>
-    <div class="kl-t"><span>${esc(k.text)}</span><small>${k.done ? 'Killed by ' + esc(ps.map(p => kFirst(p.id)).join(' & ')) + ' ' + killAgo(k.doneAt) : by(k.by, 'Added by') + killAgo(k.at) + ` · ${n} of ${ps.length} done`}</small>
+    <div class="kl-t"><span>${esc(k.text)}</span>${killDesc(k)}<small>${k.done ? 'Killed by ' + esc(ps.map(p => kFirst(p.id)).join(' & ')) + ' ' + killAgo(k.doneAt) : by(k.by, 'Added by') + killAgo(k.at) + ` · ${n} of ${ps.length} done`}</small>
       <div class="kl-parts">${ps.map(p => { const mine = p.id === mid, nm = esc(kFirst(p.id));
         return `<label class="kl-part${p.on ? ' on' : ''}${mine ? ' mine' : ''}" title="${p.on ? nm + ' finished' + (p.at ? ' ' + esc(killAgo(p.at)) : '') : mine ? 'Check off your part' : 'Waiting on ' + nm}"><input type="checkbox" data-c="killPart" data-id="${k.id}" data-who="${p.id}" ${p.on ? 'checked' : ''} ${mine ? '' : 'disabled'} aria-label="${mine ? 'Your part' : nm + '\u2019s part'}${p.on ? ', done' : ''}: ${esc(k.text)}"><i aria-hidden="true"></i><span>${mine ? 'You' : nm}</span></label>`; }).join('')}</div></div>
     ${killBtns(k)}</div>`; };
   const row = k => kParts(k) ? multi(k) : `<div class="kl-row${k.done ? ' done' : ''}"><label class="kl-chk"><input type="checkbox" data-c="killDone" data-id="${k.id}" ${k.done ? 'checked' : ''} ${mayKill(k) ? '' : `disabled title="Only ${esc(kWho(k).map(x => tname(x).split(' ')[0]).join(' or '))} can check this off"`} aria-label="${k.done ? 'Not done yet' : 'Done'}: ${esc(k.text)}"><i aria-hidden="true"></i></label>
-    <div class="kl-t"><span>${esc(k.text)}</span><small>${k.done ? by(k.doneBy, 'Killed by') + killAgo(k.doneAt) : by(k.by, 'Added by') + killAgo(k.at)}${kWho(k).length ? ` · for ${esc(kWho(k).map(x => tname(x).split(' ')[0]).join(', '))}` : ''}</small></div>
+    <div class="kl-t"><span>${esc(k.text)}</span>${killDesc(k)}<small>${k.done ? by(k.doneBy, 'Killed by') + killAgo(k.doneAt) : by(k.by, 'Added by') + killAgo(k.at)}${kWho(k).length ? ` · for ${esc(kWho(k).map(x => tname(x).split(' ')[0]).join(', '))}` : ''}</small></div>
     ${kWho(k).length ? avs(kWho(k)) : ''}${killBtns(k)}</div>`;
   const shown = UI.killAll ? done : done.slice(0, 15);
   return sec('Kill List', '04') + `<div class="head"><h1>${open.length ? `${open.length} to kill.` : 'Nothing left.'} <span class="dim">${open.length ? 'Add it, do it, check it off.' : 'Add the next thing to knock out.'}</span></h1><div class="row"><select class="pill" id="k-who" data-c="killF" aria-label="Show whose">${opts(teamMap(), f, 'Everyone')}</select></div></div>
-  <form class="kl-add" data-f="kill" autocomplete="off"><input class="in" id="kl-text" name="text" maxlength="200" placeholder="What needs killing?" aria-label="New to-do" required>${killWhoPick([f || mid].filter(x => x && S.team[x]))}<button class="btn plus">Add</button></form>
+  <form class="kl-add" data-f="kill" autocomplete="off"><input class="in" id="kl-text" name="text" maxlength="200" placeholder="What needs killing?" aria-label="New to-do" required><button type="button" class="pill kl-dt" data-a="killNoteToggle" aria-expanded="false" aria-controls="kl-note">+ Details</button>${killWhoPick([f || mid].filter(x => x && S.team[x]))}<button class="btn plus">Add</button><textarea class="in kl-note" id="kl-note" name="note" maxlength="2000" rows="3" placeholder="Description: context, links, what done looks like" aria-label="Description" hidden></textarea></form>
   <div class="kl-list">${open.map(row).join('') || `<div class="empty"><b>${f ? 'Nothing open for ' + esc(tname(f).split(' ')[0] || 'them') : 'All clear'}</b>Type a to-do above and press Enter.</div>`}</div>
   ${done.length ? sec('Killed', '', `<span>${done.length}</span>`, 'sub') + `<div class="kl-list">${shown.map(row).join('')}</div><div class="row" style="justify-content:space-between;margin-top:12px">${done.length > shown.length ? `<button class="pill" data-a="killAll">Show all ${done.length}</button>` : '<span></span>'}<button class="pill bare" data-a="killClear">Clear killed</button></div>` : ''}`;
 };
@@ -661,8 +661,9 @@ CHG.rng = el => { const s = el.dataset.s, P = period(s); UI.rng[s] = { k: el.val
 CHG.rngD = el => { if (!isDate(el.value)) return; const s = el.dataset.s; UI.rng[s] = { ...(UI.rng[s] || {}), k: 'custom', [el.dataset.e]: el.value }; saveRng(); render(true); };
 FORMS.kill = (v, f) => {
   const text = String(v.text || '').trim().slice(0, 200); if (!text) return;
-  const mid = meId(); persist('kill', uid(), { text, who: picked(f, 'who').filter(x => S.team[x]), by: mid || '', at: new Date().toISOString(), done: false });
-  setTimeout(() => { const i = $('#kl-text'); if (i) { i.value = ''; i.focus(); } }, 30);
+  const mid = meId(), note = String(v.note || '').trim().slice(0, 2000);
+  persist('kill', uid(), { text, ...(note ? { note } : {}), who: picked(f, 'who').filter(x => S.team[x]), by: mid || '', at: new Date().toISOString(), done: false });
+  setTimeout(() => { const n = $('#kl-note'); if (n) { n.value = ''; n.hidden = true; } const b = $('.kl-dt'); if (b) b.setAttribute('aria-expanded', 'false'); const i = $('#kl-text'); if (i) { i.value = ''; i.focus(); } }, 30);
 };
 CHG.killDone = el => { const mid = meId(), k = S.kill[el.dataset.id]; if (k && !mayKill(k)) { toast('Only ' + kWho(k).map(x => tname(x).split(' ')[0]).join(' or ') + ' can check this off.'); return render(true); } edit('kill', el.dataset.id, d => { d.done = el.checked; if (el.checked) { d.doneAt = new Date().toISOString(); d.doneBy = mid || ''; } else { delete d.doneAt; delete d.doneBy; } }); };
 CHG.killPart = el => {
@@ -682,6 +683,7 @@ ACT.killEdit = el => {
   const id = el.dataset.id, k = S.kill[id]; if (!k) return; const sel = kWho(k);
   modal(`<h2>Edit to-do</h2><form class="form" data-f="killEdit" data-id="${esc(id)}" autocomplete="off">
     ${fld('What needs killing', `<input class="in" id="ke-text" name="text" required maxlength="200" value="${esc(k.text)}" autofocus>`, 1)}
+    ${fld('Description', `<textarea class="in" id="ke-note" name="note" maxlength="2000" rows="4" placeholder="Context, links, what done looks like">${esc(k.note || '')}</textarea>`, 1)}
     ${grp('For', teamList().map(m => pick('who', m.id, m.name, sel.includes(m.id), av(m.id))).join('') || '<small style="color:var(--muted)">Add teammates in Team first.</small>')}
     <p class="full" style="color:var(--muted);font-size:12.5px;margin:0">Leave everyone unticked and anyone can check it off. With two or more people, each checks off their own part.</p>
     ${acts('killEditDel')}</form>`);
@@ -692,6 +694,7 @@ FORMS.killEdit = (v, f) => {
   edit('kill', id, d => {
     const was = kWho(d), marks = was.length > 1 ? Object.fromEntries((kParts(d) || []).filter(p => p.on).map(p => [p.id, p.at || d.doneAt || new Date().toISOString()])) : d.done && was[0] ? { [was[0]]: d.doneAt || new Date().toISOString() } : {};
     d.text = text; d.who = who;
+    const note = String(v.note || '').trim().slice(0, 2000); if (note) d.note = note; else delete d.note;
     if (who.length > 1) {
       d.doneWho = Object.fromEntries(Object.entries(marks).filter(([x]) => who.includes(x)));
       const all = who.every(x => x in d.doneWho);
@@ -705,6 +708,13 @@ FORMS.killEdit = (v, f) => {
   });
   closeModal(); toast('To-do updated.');
 };
+/* A to-do's description: line breaks kept, web links clickable, three lines until clicked. */
+const killDesc = k => { const n = String(k.note || '').trim(); if (!n) return '';
+  const html = esc(n).replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)'"]/g, u => { const d = u.replace(/^https?:\/\/(www\.)?/, ''); return `<a href="${u}" target="_blank" rel="noopener noreferrer">${d.length > 60 ? d.slice(0, 58).replace(/&[a-z]*$/, '') + '…' : d}</a>`; });
+  const open = !!(UI.killOpen || {})[k.id];
+  return `<p class="kl-desc${open ? ' open' : ''}" data-a="killMore" data-id="${esc(k.id)}" title="${open ? 'Click to shorten' : 'Click to show all'}">${html}</p>`; };
+ACT.killMore = (el, e) => { if (e && e.target.closest('a')) return; UI.killOpen = UI.killOpen || {}; UI.killOpen[el.dataset.id] = !UI.killOpen[el.dataset.id]; el.classList.toggle('open', UI.killOpen[el.dataset.id]); el.title = el.classList.contains('open') ? 'Click to shorten' : 'Click to show all'; };
+ACT.killNoteToggle = el => { const t = $('#kl-note'); if (!t) return; t.hidden = !t.hidden; el.setAttribute('aria-expanded', String(!t.hidden)); el.textContent = t.hidden ? '+ Details' : '− Details'; if (!t.hidden) t.focus(); };
 ACT.killEditDel = el => { const id = el.closest('form').dataset.id; persist('kill', id, null); closeModal(); toast('To-do deleted.'); };
 /* The add form's "for whom": a dropdown of checkboxes, so a to-do can be for several people. */
 const killWhoLabel = ids => !ids.length ? 'Anyone' : ids.length === 1 ? tname(ids[0]).split(' ')[0] : ids.length === 2 ? ids.map(x => tname(x).split(' ')[0]).join(' & ') : ids.length + ' people';

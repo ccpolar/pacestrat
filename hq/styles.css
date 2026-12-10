@@ -685,3 +685,13 @@ button.tag.chf:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .tkey button.on{border-color:var(--tc);background:color-mix(in srgb,var(--tc) 14%,var(--card));font-weight:500}
 .tkey button.off{opacity:.45}
 .tdot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--tc);margin-right:6px;vertical-align:1px}
+
+/* Kill List descriptions */
+.kl-add{flex-wrap:wrap}
+.kl-add .kl-note{flex-basis:100%;order:9;min-height:64px;resize:vertical;font:inherit;font-size:14px;line-height:1.45}
+.kl-add .kl-dt{flex:none}
+.kl-desc{margin:3px 0 2px;font-size:13.5px;line-height:1.45;color:var(--ink);opacity:.78;white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer}
+.kl-desc.open{display:block;-webkit-line-clamp:unset}
+.kl-desc a{color:inherit;text-decoration:underline;text-underline-offset:2px}
+.kl-row.done .kl-desc{opacity:.5}
+@media (max-width:640px){.kl-add .kl-dt{order:3}}
