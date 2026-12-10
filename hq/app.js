@@ -456,9 +456,20 @@ document.addEventListener('keydown', e => {
    The server writes them (src/lib/hq-notify.ts): inbox/<id> = { to, kind, title, sub, href, at, by, read },
    and each person only ever receives their own. Here: the unread count on the bell, the list,
    marking read, and (opt-in) desktop alerts for new ones while the app is in the background. */
-const NT = { open: false, unread: false, seen: null, alerts: false, person: '' };
-try { NT.alerts = localStorage.getItem('pacehq.alerts') === '1' && 'Notification' in window && Notification.permission === 'granted'; } catch (e) {}
-window.paceBgPoll = NT.alerts;
+// alerts: this device gets push notifications (hq-push.ts). They arrive even with the app closed.
+const NT = { open: false, unread: false, seen: null, alerts: false, busy: false, person: '' };
+const PUSH_OK = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+// iPhone and iPad only allow it from the Home Screen app, not a Safari tab.
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const IOS_TAB = IOS && !(matchMedia('(display-mode: standalone)').matches || navigator.standalone);
+if (PUSH_OK) navigator.serviceWorker.ready.then(r => r.pushManager.getSubscription()).then(sub => { NT.alerts = !!sub && Notification.permission === 'granted'; if (sub && NT.alerts) pushApi({ action: 'subscribe', sub: sub.toJSON() }).catch(() => {}); if (NT.open) drawInbox(); }).catch(() => {});
+async function pushApi(body) {
+  const res = await fetch('/hq/api/push', { method: body ? 'POST' : 'GET', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const b = await res.json().catch(() => ({}));
+  if (!res.ok) throw { message: b.message || 'That didn’t work. Try again.' };
+  return b;
+}
+const b64key = s => { const p = (s + '='.repeat((4 - s.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/'), r = atob(p); return Uint8Array.from(r, c => c.charCodeAt(0)); };
 const NKIND = { task: ['Assignment', '#B9B9B6'], kill: ['Kill List', '#D99A0B'], client: ['Client', '#3F5BD9'], roas: ['ROAS', '#EF4136'], 'roas-ok': ['ROAS', '#2E9E5B'], report: ['Report', '#0B8FA8'], 'report-fail': ['Report', '#EF4136'] };
 const inbox = () => Object.entries(S.inbox).map(([id, n]) => ({ ...n, id })).filter(n => !meId() || n.to === meId()).sort((a, b) => String(b.at).localeCompare(String(a.at)));
 function bell(open, refocus) {
@@ -492,7 +503,7 @@ function drawInbox() {
   $('#inbox').innerHTML = `<header><b>Notifications</b><span class="row">${n ? '<button class="nt-link" data-a="ntAll">Mark all read</button>' : ''}<button class="icon" data-a="bellClose" aria-label="Close">×</button></span></header>
     <div class="nt-tabs" role="tablist"><button role="tab" aria-selected="${!NT.unread}" class="${NT.unread ? '' : 'on'}" data-a="ntTab" data-v="">All</button><button role="tab" aria-selected="${NT.unread}" class="${NT.unread ? 'on' : ''}" data-a="ntTab" data-v="1">Unread${nf ? ` <em>${nf}</em>` : ''}</button>${whoSel}</div>
     <div class="nt-list">${!meId() ? '<div class="nt-empty"><b>Nothing here yet</b>Notifications go to your seat on the team. Once your login is linked to it, they show up here.</div>' : list.length ? list.map(row).join('') : `<div class="nt-empty"><b>${NT.unread ? 'All caught up' : NT.person ? 'Nothing for ' + (NT.person === mid ? 'you' : esc(tname(NT.person).split(' ')[0])) + ' yet' : 'No notifications yet'}</b>${NT.person ? 'Pick Everyone to see the whole team.' : `The whole team hears here when assignments, Kill List to-dos and clients are added or change hands, when a client's ROAS drops under ${ROAS_FLOOR}x, and when reports go out.`}</div>`}</div>
-    <footer>${perm === 'unsupported' ? '<span></span>' : `<button class="nt-link" data-a="ntAlerts">${NT.alerts ? 'Desktop alerts on' : perm === 'denied' ? 'Desktop alerts blocked' : 'Turn on desktop alerts'}</button>`}${all.some(x => x.read) ? '<button class="nt-link" data-a="ntClear">Clear read</button>' : ''}</footer>`;
+    <footer>${IOS_TAB ? '<button class="nt-link" data-a="ntIos">Get notifications on this iPhone</button>' : !PUSH_OK ? '<span></span>' : `<button class="nt-link" data-a="ntAlerts" ${NT.busy ? 'disabled' : ''}>${NT.busy ? 'One moment' : NT.alerts ? 'Notifications on for this device' : perm === 'denied' ? 'Notifications blocked on this device' : 'Turn on notifications for this device'}</button>`}${all.some(x => x.read) ? '<button class="nt-link" data-a="ntClear">Clear read</button>' : ''}</footer>`;
 }
 // New unread notifications since this window opened: a desktop alert when the app is in the background, a toast when it's in front.
 function alertNew(list) {
@@ -501,9 +512,8 @@ function alertNew(list) {
   if (!NT.seen) { NT.seen = new Set(list.map(x => x.id)); return; }
   const fresh = unread.filter(x => !NT.seen.has(x.id)); list.forEach(x => NT.seen.add(x.id));
   if (!fresh.length) return;
-  if (document.hidden || !document.hasFocus()) {
-    if (NT.alerts && navigator.serviceWorker) navigator.serviceWorker.ready.then(reg => fresh.slice(0, 4).forEach(x => reg.showNotification(x.title, { body: x.sub || '', tag: 'hq-' + x.id, data: { href: x.href || '' }, icon: '/hq-app/icon-192.png', badge: '/hq-app/icon-192.png' }))).catch(() => {});
-  } else if (!NT.open) toast(fresh.length === 1 ? fresh[0].title : `${fresh.length} new notifications`);
+  // A device with push on already shows them itself (the service worker); otherwise a toast while the app is in front.
+  if (!NT.alerts && !document.hidden && !NT.open) toast(fresh.length === 1 ? fresh[0].title : `${fresh.length} new notifications`);
 }
 // Clicking a desktop alert: the service worker brings this window forward and says where to go.
 if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', e => { if (e.data && typeof e.data.hqGo === 'string') { bell(false); if (e.data.hqGo) go(e.data.hqGo); } });
@@ -517,13 +527,29 @@ ACT.ntAll = async () => { const ids = inbox().filter(x => !x.read).map(x => x.id
   try { await window.paceInbox.readAll(); } catch (e) { toast('That didn\'t save. Check your connection and try again.'); } };
 ACT.ntClear = async () => { inbox().filter(x => x.read).forEach(x => delete S.inbox[x.id]); render(true);
   try { await window.paceInbox.clear(); } catch (e) { toast('That didn\'t save. Check your connection and try again.'); } };
+ACT.ntIos = () => { bell(false); modal(`<h2><span>Notifications on iPhone</span><button class="icon" data-a="close" aria-label="Close">×</button></h2><p class="sublead" style="margin:0 0 14px">Apple only sends notifications to Pace HQ once it's on your Home Screen.</p><ol class="wsteps" style="display:block"><li>In Safari, tap the Share button, then <b>Add to Home Screen</b>.</li><li>Open Pace HQ from the new icon on your Home Screen and sign in.</li><li>Tap the bell, then <b>Turn on notifications for this device</b>, and allow them.</li></ol><div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn solid" data-a="close">Got it</button></div>`); };
 ACT.ntAlerts = async () => {
-  if (NT.alerts) { NT.alerts = false; try { localStorage.removeItem('pacehq.alerts'); } catch (e) {} window.paceBgPoll = false; toast('Desktop alerts are off.'); return drawInbox(); }
-  if (Notification.permission === 'denied') return toast('Your browser is blocking alerts from Pace HQ. Allow notifications for pacestrat.com in its site settings, then try again.');
-  const p = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission().catch(() => 'denied');
-  if (p !== 'granted') { toast('Desktop alerts stay off.'); return drawInbox(); }
-  NT.alerts = true; window.paceBgPoll = true; try { localStorage.setItem('pacehq.alerts', '1'); } catch (e) {}
-  toast('Desktop alerts are on. New notifications pop up even while Pace HQ is in the background.'); drawInbox();
+  if (NT.busy) return; NT.busy = true; drawInbox();
+  try {
+    const reg = await navigator.serviceWorker.ready, cur = await reg.pushManager.getSubscription();
+    if (NT.alerts && cur) {
+      await pushApi({ action: 'unsubscribe', endpoint: cur.endpoint }).catch(() => {}); await cur.unsubscribe();
+      NT.alerts = false; toast('Notifications are off for this device.');
+    } else if (Notification.permission === 'denied') {
+      toast(IOS ? 'Notifications are blocked for Pace HQ. Turn them on in Settings, Notifications, Pace HQ.' : 'This browser is blocking notifications from Pace HQ. Allow them for pacestrat.com in its site settings, then try again.');
+    } else {
+      const p = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+      if (p !== 'granted') toast('Notifications stay off for this device.');
+      else {
+        const { publicKey } = await pushApi();
+        const sub = cur || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64key(publicKey) });
+        await pushApi({ action: 'subscribe', sub: sub.toJSON() });
+        NT.alerts = true; await pushApi({ action: 'test' }).catch(() => {});
+        toast('Notifications are on for this device. A test one is on its way.');
+      }
+    }
+  } catch (e) { toast(e && e.message ? e.message : 'Couldn’t change notifications on this device. Try again.'); }
+  NT.busy = false; drawInbox();
 };
 // Outside the panel closes it. The path is read as dispatched: a button inside may already have been redrawn away.
 document.addEventListener('click', e => { if (NT.open && !e.composedPath().some(n => n.id === 'inbox' || (n.classList && n.classList.contains('bell')))) bell(false); });

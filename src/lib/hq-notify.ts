@@ -5,6 +5,7 @@ import type { Payload } from 'payload'
 
 import { loadDocs, writeDoc } from './hq'
 import { postDiscord } from './hq-discord'
+import { pushNotes, type PushNote } from './hq-push'
 
 /* Notifications: the bell in Pace HQ's top left.
    Each one is a document, inbox/<id> = { to, kind, title, sub, href, at, by, about, read },
@@ -70,15 +71,19 @@ function expand(docs: Docs, evs: Ev[], actor: string | null): Note[] {
 export async function deliver(payload: Payload, notes: Note[], docs0?: Docs) {
   const list = notes.filter(n => n.to && n.title)
   if (!list.length) return 0
-  const docs = docs0 || (await loadDocs(payload)), at = new Date().toISOString()
+  const docs = docs0 || (await loadDocs(payload)), at = new Date().toISOString(), push: PushNote[] = []
   for (const n of list) {
+    const id = randomBytes(8).toString('hex')
     const doc: Json = { to: n.to, kind: n.kind, title: n.title.slice(0, 200), at, read: !!n.read }
     if (n.sub) doc.sub = n.sub.slice(0, 300)
     if (n.href) doc.href = n.href
     if (n.by) doc.by = n.by
     if (n.about?.length) doc.about = n.about
-    await writeDoc(payload, docs, 'inbox/' + randomBytes(8).toString('hex'), doc)
+    await writeDoc(payload, docs, 'inbox/' + id, doc)
+    if (!n.read) push.push({ to: n.to, title: String(doc.title), sub: n.sub, href: n.href, kind: n.kind, id })
   }
+  // Phones and desktops with notifications turned on (hq-push.ts)
+  await pushNotes(payload, push)
   const cut = new Date(Date.now() - DAYS * 864e5).toISOString()
   for (const to of new Set(list.map(n => n.to))) {
     const mine = [...docs].filter(([p, d]) => p.startsWith('inbox/') && d.data.to === to).sort((a, b) => String(b[1].data.at).localeCompare(String(a[1].data.at)))

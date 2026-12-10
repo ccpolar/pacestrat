@@ -69,10 +69,9 @@
     }
     schedule();
   }
-  // Hidden: no polling, unless desktop alerts are on (window.paceBgPoll, set by app.js); then every 2 minutes, so notifications still arrive.
-  const BG_MS = 120000;
-  const schedule = (ms = POLL_MS) => { clearTimeout(timer); if (!document.hidden) timer = setTimeout(poll, ms); else if (window.paceBgPoll) timer = setTimeout(poll, BG_MS); };
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); else schedule(); });
+  // Hidden: no polling. Notifications reach a hidden or closed app by push (src/lib/hq-push.ts).
+  const schedule = (ms = POLL_MS) => { clearTimeout(timer); if (!document.hidden) timer = setTimeout(poll, ms); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); else clearTimeout(timer); });
   window.addEventListener('focus', () => { if (docs) poll(); });
 
   async function write(path, data) {
