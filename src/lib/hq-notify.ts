@@ -143,7 +143,7 @@ function eventsFor(docs: Docs, path: string, before: Json | null, after: Json | 
   if (col === 'clients' && after && !after.example) {
     const name = str(after.name) || 'A new client', href = '#client-' + id
     const lA = ids(after.lead), on = [...lA, ...ids(after.team)]
-    if (!before) ev({ kind: 'client', about: on, href, title: () => `New client: ${name}`, sub: to => [`Added by ${W(to) === 'You' ? 'you' : byName}`, lA.length ? 'lead ' + P(lA, to) : ''].filter(Boolean).join(' · ') })
+    if (!before) ev({ kind: 'client', about: on, href, title: () => after.isNew === false ? `Client added: ${name}` : `New client: ${name}`, sub: to => [`Added by ${W(to) === 'You' ? 'you' : byName}`, lA.length ? 'lead ' + P(lA, to) : ''].filter(Boolean).join(' · ') })
     else {
       const newLead = lA.filter(x => !ids(before.lead).includes(x))
       const joined = ids(after.team).filter(x => !ids(before.team).includes(x) && !lA.includes(x))

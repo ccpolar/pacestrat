@@ -439,7 +439,7 @@ ACT.clearExamples = () => isOwner() && confirmBox('Clear the example workspace?'
   toast('Example data cleared.'); render(true);
 });
 
-const NEED = { newtask: 'tasks', newclient: 'clients', editclient: 'clients', delClient: 'removeClients', newasset: 'assets', newcontact: 'clients', newlink: 'clients',
+const NEED = { newtask: 'tasks', newclient: 'clients', oldclient: 'clients', editclient: 'clients', delClient: 'removeClients', newasset: 'assets', newcontact: 'clients', newlink: 'clients',
   delItem: el => el.dataset.k === 'assets' ? 'assets' : 'clients', newreport: 'reports', editreport: 'reports', delReport: 'reports', report: 'perf', aiSummary: 'ai', ask: 'ai',
   newmember: 'owner', editmember: 'owner', delMember: 'owner', newrole: 'owner', editrole: 'owner', delRole: 'owner', approveClaim: 'owner', declineClaim: 'owner', clearExamples: 'owner',
   brief: 'clients', cnote: 'clients', acct: 'clients', onb: 'clients', intStep: 'integrations', wLoad: 'integrations', wSync: 'integrations', wMap: 'integrations', wField: 'integrations', intNote: 'integrations', intStatus: 'integrations', repOn: 'reports', repSend: 'reports', repMail: 'reports', repClient: 'reports', repCad: 'reports', killWho: 'seat', adSort: 'perf', adAll: 'perf', adFresh: 'perf', kill: 'seat', killDone: 'seat', killDel: 'seat', killClear: 'seat', install: '', reloadApp: '', rolePerm: 'owner', setRole: 'owner', inviteInfo: 'owner', makeLogin: 'owner',
@@ -573,7 +573,7 @@ function moments(y) {
 /* ── Overview ───────────────────────────────────────────────────────── */
 VIEWS.overview = () => {
   const now = new Date(), t = TODAY(), open = taskList().filter(x => x.status !== 'done'), P = can('perf'), $$m = can('money');
-  if (!Object.keys(S.clients).length && !open.length) return sec('Overview', '01') + `<div class="head"><div><h1>The table is open. <span class="dim">Seat your first client.</span></h1><p class="sublead">Add a client to give it a hub for assets, info and links, then put the team on the calendar.</p></div><div class="row">${can('clients') ? '<button class="btn plus" data-a="newclient">New client</button>' : ''}${isOwner() ? '<button class="btn plus" data-a="newmember">Add teammate</button>' : ''}</div></div>`;
+  if (!Object.keys(S.clients).length && !open.length) return sec('Overview', '01') + `<div class="head"><div><h1>The table is open. <span class="dim">Seat your first client.</span></h1><p class="sublead">Add a client to give it a hub for assets, info and links, then put the team on the calendar.</p></div><div class="row">${can('clients') ? '<button class="pill" data-a="oldclient">Existing client</button><button class="btn plus" data-a="newclient">New client</button>' : ''}${isOwner() ? '<button class="btn plus" data-a="newmember">Add teammate</button>' : ''}</div></div>`;
   const due = open.filter(x => x.date === t), late = open.filter(isLate), wkEnd = iso(addD(monday(now), 6)), week = open.filter(x => x.date > t && x.date <= wkEnd);
   const gate = { Pacing: $$m, ROAS: P, Goal: P, Setup: can('clients'), Report: P }, al = alerts().filter(a => gate[a.tag] !== false), PR = period('ov'), TR = period('ovt'), ru = P ? rollupP(PR) : null;
   const off = $$m ? clientList().filter(c => { const p = pacing(c.id); return p && p.off; }).length : 0;
@@ -833,38 +833,54 @@ ACT.killClear = () => { const f = UI.killWho || '', ids = withId('kill').filter(
   confirmBox('Clear ' + ids.length + ' killed item' + (ids.length === 1 ? '' : 's') + '?', 'They\'re removed for everyone. Open to-dos stay.', 'Clear', async () => { for (const id of ids) { await persist('kill', id, null, true); } render(true); toast('Cleared.'); }); };
 
 /* ── Clients ────────────────────────────────────────────────────────── */
+/* New clients (added with New client, not Existing client) carry isNew and addedAt, and wear a
+   "New client" mark for their first NEW_DAYS days. Existing clients never do. */
+const NEW_DAYS = 30;
+const isNewClient = c => !!(c && c.isNew && isDate(c.addedAt) && (pd(TODAY()) - pd(c.addedAt)) / 864e5 < NEW_DAYS);
+const newTag = c => isNewClient(c) ? `<span class="st new" title="Added ${fD(c.addedAt)}. The mark goes away after ${NEW_DAYS} days.">New client</span>` : '';
+/* Under the ROAS floor: the same 7-day test as the red alert in Needs attention (clientAlerts). */
+const lowRoas = id => { if (!can('perf')) return null; const k = kp(id, 7); return k && k.cur.s >= ROAS_MIN_SPEND && k.cur.roas < ROAS_FLOOR ? k.cur : null; };
+const lowLine = l => `ROAS ${l.roas.toFixed(2)}x over the last 7 days, under ${ROAS_FLOOR}x`;
 VIEWS.clients = () => {
-  const cl = clientList(), t = TODAY();
-  const cards = cl.map(c => { const k = can('perf') && kp(c.id, 30), n = taskList().filter(x => x.client === c.id && x.status !== 'done').length, st = CSTAT[c.status] || CSTAT.active;
-    return `<a class="card cc" href="#client-${c.id}"><div class="row" style="justify-content:space-between"><span class="mono">${esc(initials(c.name))}</span><span class="st ${st[1]}">${st[0]}</span></div><div><div class="nm">${esc(c.name)}</div><small style="color:var(--muted)">${esc(c.industry || '')}</small></div><div class="row">${arr(c.channels).map(ch => `<span class="tag">${esc(CHN[ch] || ch)}</span>`).join('')}</div><div class="mini">${can('perf') ? `<div><b class="num">${k ? s$(k.cur.s) : '–'}</b>Spend, 30d</div><div><b class="num">${k ? k.cur.roas.toFixed(2) : '–'}</b>ROAS</div>` : `<div><b class="num">${arr(c.assets).length}</b>Assets</div><div><b class="num">${arr(c.links).length}</b>Links</div>`}<div><b class="num">${n}</b>Open work</div></div><div class="row" style="justify-content:space-between;font-size:12.5px;color:var(--muted)"><span class="row">${c.lead && S.team[c.lead] ? `<span class="lp" title="Account lead">${esc(tname(c.lead))}</span>` : 'No lead'}</span><span>${arr(c.assets).length} assets · ${arr(c.links).length} links</span></div></a>`; }).join('');
+  const cl = clientList(), t = TODAY(), P = period('cls');
+  const cards = cl.map(c => { const k = can('perf') && kpP(c.id, P), low = lowRoas(c.id), n = taskList().filter(x => x.client === c.id && x.status !== 'done').length, st = CSTAT[c.status] || CSTAT.active;
+    return `<a class="card cc${low ? ' low' : ''}" href="#client-${c.id}"><div class="row" style="justify-content:space-between"><span class="mono">${esc(initials(c.name))}</span><span class="row" style="gap:6px">${newTag(c)}<span class="st ${st[1]}">${st[0]}</span></span></div><div><div class="nm">${esc(c.name)}</div><small style="color:var(--muted)">${esc(c.industry || '')}</small></div><div class="row">${arr(c.channels).map(ch => `<span class="tag">${esc(CHN[ch] || ch)}</span>`).join('')}</div>${low ? `<div class="cc-low">${lowLine(low)}</div>` : ''}<div class="mini">${can('perf') ? `<div><b class="num">${k ? s$(k.cur.s) : '–'}</b>Spend</div><div><b class="num">${k ? k.cur.roas.toFixed(2) : '–'}</b>ROAS</div>` : `<div><b class="num">${arr(c.assets).length}</b>Assets</div><div><b class="num">${arr(c.links).length}</b>Links</div>`}<div><b class="num">${n}</b>Open work</div></div><div class="row" style="justify-content:space-between;font-size:12.5px;color:var(--muted)"><span class="row">${c.lead && S.team[c.lead] ? `<span class="lp" title="Account lead">${esc(tname(c.lead))}</span>` : 'No lead'}</span><span>${arr(c.assets).length} assets · ${arr(c.links).length} links</span></div></a>`; }).join('');
   const list = UI.clientView === 'list', seg = cl.length ? `<span class="seg" role="group" aria-label="Show clients as"><button class="${list ? '' : 'on'}" data-a="clientView" data-m="cards" aria-pressed="${!list}">Cards</button><button class="${list ? 'on' : ''}" data-a="clientView" data-m="list" aria-pressed="${list}">List</button></span>` : '';
-  const body = !cl.length ? `<div class="empty"><b>No clients yet</b>Add one to give it a hub for assets, info, links and work.</div>` : list ? clientTable(cl) : `<div class="grid g3">${cards}</div>`;
-  return sec('Clients', '03') + `<div class="head"><div><h1>${cl.length || 'No'} at the table. <span class="dim">Everything about each one, in one place.</span></h1></div><div class="row">${seg}<button class="btn plus" data-a="newclient">New client</button></div></div>${body}`;
+  const body = !cl.length ? `<div class="empty"><b>No clients yet</b>Add one to give it a hub for assets, info, links and work.</div>` : list ? clientTable(cl, P) : `<div class="grid g3">${cards}</div>`;
+  // A quick look across every client for the picked dates. Spend and ROAS on the cards follow it too.
+  const ru = can('perf') && cl.length ? rollupP(P) : null, lowN = cl.filter(c => lowRoas(c.id)).length, nNew = cl.filter(isNewClient).length;
+  const tile = (l, v, d) => `<div class="card kpi"><h3>${l}</h3><div class="v num">${v}</div><div class="foot"><span>${d}</span></div></div>`;
+  const look = !can('perf') || !cl.length ? '' : `<div class="row" style="justify-content:space-between;margin-bottom:10px"><span class="row">${rangeBar(P)}</span></div>`
+    + (ru ? `<div class="grid g4 cl-look" style="margin-bottom:16px">${tile('Ad spend', s$(ru.cur.s), delta(ru.cur.s, ru.prev.s) + ' vs ' + P.vs)}${tile('Revenue', s$(ru.cur.r), delta(ru.cur.r, ru.prev.r) + ' vs ' + P.vs)}${tile('Blended ROAS', ru.cur.roas.toFixed(2) + '<s>x</s>', delta(ru.cur.roas, ru.prev.roas) + ' vs ' + P.vs)}${tile(`Under ${ROAS_FLOOR}x`, lowN + `<s> of ${cl.length}</s>`, 'ROAS over the last 7 days' + (nNew ? ` · ${nNew} new client${nNew === 1 ? '' : 's'}` : ''))}</div>`
+      : `<div class="empty" style="margin-bottom:16px"><b>No performance data yet</b>Numbers appear here once ad accounts are connected in Integrations.</div>`);
+  return sec('Clients', '03') + `<div class="head"><div><h1>${cl.length || 'No'} at the table. <span class="dim">Everything about each one, in one place.</span></h1></div><div class="row">${seg}<button class="pill" data-a="oldclient" title="A client we already work with: no New client mark, no onboarding checklist">Existing client</button><button class="btn plus" data-a="newclient">New client</button></div></div>${look}${body}`;
 };
 /* The same clients as rows: easier to scan once there are dozens */
-function clientTable(cl) {
+function clientTable(cl, P = period('cls')) {
   const perf = can('perf'), open = taskList().filter(x => x.status !== 'done');
   const rows = cl.map(c => {
-    const st = CSTAT[c.status] || CSTAT.active, k = perf && kp(c.id, 30), mine = open.filter(x => x.client === c.id), next = mine[0];
-    return `<tr class="go" data-a="go" data-h="#client-${c.id}">
-      <td><span class="row" style="flex-wrap:nowrap"><span class="mono sm">${esc(initials(c.name))}</span><span><a href="#client-${c.id}" class="cl-name"><b>${esc(c.name)}</b></a>${c.industry ? `<br><small style="color:var(--muted)">${esc(c.industry)}</small>` : ''}</span></span></td>
+    const st = CSTAT[c.status] || CSTAT.active, k = perf && kpP(c.id, P), low = lowRoas(c.id), mine = open.filter(x => x.client === c.id), next = mine[0];
+    return `<tr class="go${low ? ' low' : ''}" data-a="go" data-h="#client-${c.id}"${low ? ` title="${lowLine(low)}"` : ''}>
+      <td><span class="row" style="flex-wrap:nowrap"><span class="mono sm">${esc(initials(c.name))}</span><span><a href="#client-${c.id}" class="cl-name"><b>${esc(c.name)}</b></a> ${newTag(c)}${c.industry ? `<br><small style="color:var(--muted)">${esc(c.industry)}</small>` : ''}</span></span></td>
       <td><span class="st ${st[1]}">${st[0]}</span></td>
       <td><span class="row" style="flex-wrap:nowrap">${c.lead && S.team[c.lead] ? `<span class="lp" title="Account lead">${esc(tname(c.lead))}</span>` : '<span style="color:var(--muted)">No lead</span>'}</span></td>
       <td class="hide-sm">${arr(c.channels).map(ch => esc(CHN[ch] || ch)).join(', ') || '<span style="color:var(--muted)">None yet</span>'}</td>
-      ${perf ? `<td class="r num">${k ? s$(k.cur.s) : '–'}</td><td class="r num">${k ? k.cur.roas.toFixed(2) : '–'}</td>` : ''}
+      ${perf ? `<td class="r num">${k ? s$(k.cur.s) : '–'}</td><td class="r num${low ? ' bad' : ''}">${k ? k.cur.roas.toFixed(2) : '–'}</td>` : ''}
       <td class="r num">${mine.length}</td>
       <td class="hide-sm">${next ? `<span class="${isLate(next) ? 'late' : ''}">${esc(next.title)}</span><br><small style="color:var(--muted)">${esc(when(next))}</small>` : '<span style="color:var(--muted)">Nothing open</span>'}</td>
       <td class="r num hide-sm">${arr(c.assets).length}</td><td class="r num hide-sm">${arr(c.links).length}</td></tr>`;
   }).join('');
-  return `<div class="card"><div class="tw"><table class="clients"><thead><tr><th>Client</th><th>Status</th><th>Lead</th><th class="hide-sm">Channels</th>${perf ? '<th class="r">Spend, 30d</th><th class="r">ROAS</th>' : ''}<th class="r">Open work</th><th class="hide-sm">Next up</th><th class="r hide-sm">Assets</th><th class="r hide-sm">Links</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+  return `<div class="card"><div class="tw"><table class="clients"><thead><tr><th>Client</th><th>Status</th><th>Lead</th><th class="hide-sm">Channels</th>${perf ? '<th class="r">Spend</th><th class="r">ROAS</th>' : ''}<th class="r">Open work</th><th class="hide-sm">Next up</th><th class="r hide-sm">Assets</th><th class="r hide-sm">Links</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 ACT.clientView = el => { UI.clientView = el.dataset.m === 'list' ? 'list' : 'cards'; try { localStorage.setItem('pacehq.clientView', UI.clientView); } catch (e) {} render(true); };
 ACT.go = el => go(el.dataset.h);
 ACT.newclient = () => clientForm(null);
+ACT.oldclient = () => clientForm(null, 'existing');
 ACT.editclient = el => clientForm(el.dataset.id);
-function clientForm(id) {
-  const c = id ? S.clients[id] : { name: '', industry: '', status: 'onboarding', lead: '', channels: [], budget: '', goalRoas: '', feePct: '', since: TODAY().slice(0, 7), site: '' };
-  modal(`<h2>${id ? 'Edit client' : 'New client'}</h2><form class="form" data-f="client" data-id="${id || ''}">
+function clientForm(id, kind = 'new') {
+  const old = !id && kind === 'existing';
+  const c = id ? S.clients[id] : { name: '', industry: '', status: old ? 'active' : 'onboarding', lead: '', channels: [], budget: '', goalRoas: '', feePct: '', since: old ? '' : TODAY().slice(0, 7), site: '' };
+  modal(`<h2>${id ? 'Edit client' : old ? 'Existing client' : 'New client'}</h2>${id ? '' : `<p class="sublead" style="margin:-6px 0 16px">${old ? 'A client we already work with. No New client mark and no onboarding checklist.' : `Marked New client for its first ${NEW_DAYS} days, with the onboarding checklist.`}</p>`}<form class="form" data-f="client" data-id="${id || ''}" data-kind="${id ? '' : old ? 'existing' : 'new'}">
     ${fld('Client name', `<input class="in" id="c-name" name="name" required maxlength="80" value="${esc(c.name)}" autofocus>`)}${fld('Industry', `<input class="in" id="c-ind" name="industry" maxlength="60" value="${esc(c.industry || '')}" placeholder="Streetwear">`)}
     ${fld('Status', `<select class="in" id="c-status" name="status">${opts({ active: 'Active', onboarding: 'Onboarding', paused: 'Paused' }, c.status)}</select>`)}${fld('Account lead', `<select class="in" id="c-lead" name="lead">${opts(teamMap(), c.lead, 'No lead yet')}</select>`)}
     ${can('money') ? fld('Monthly ad budget ($)', `<input class="in" id="c-budget" name="budget" type="number" min="0" step="100" value="${esc(c.budget ?? '')}">`) : ''}${can('perf') ? fld('ROAS goal', `<input class="in" id="c-goal" name="goalRoas" type="number" min="0" step="0.1" value="${esc(c.goalRoas ?? '')}">`) : ''}
@@ -872,12 +888,13 @@ function clientForm(id) {
     ${fld('Website', `<input class="in" id="c-site" name="site" maxlength="120" value="${esc(c.site || '')}" placeholder="brand.com">`, 1)}
     ${grp('Channels we run', Object.entries(CHN).map(([k, v]) => pick('channels', k, v, arr(c.channels).includes(k))).join(''))}
     ${grp('Team on the account', teamList().map(m => pick('team', m.id, m.name, arr(c.team).includes(m.id), av(m.id))).join(''))}
-    ${acts(id && can('removeClients') ? 'delClient' : '', id ? 'Save' : 'Add client')}</form>`);
+    ${acts(id && can('removeClients') ? 'delClient' : '', id ? 'Save' : old ? 'Add existing client' : 'Add new client')}</form>`);
 }
 FORMS.client = (v, f) => {
   if (!v.name.trim()) return; const isNew = !f.dataset.id, id = f.dataset.id || (v.name.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 14) || 'c') + '-' + uid().slice(0, 4);
   const d = { contacts: [], links: [], assets: [], accounts: {}, brief: {}, notes: '', onboarding: ['Kickoff call and goals agreed', 'Ad account partner access granted', 'Pixel and Conversions API verified', 'Store and email platform access granted', 'Brand assets collected', 'Reporting cadence agreed', 'First 30-day plan approved'].map(t => ({ t, done: false })), ...(S.clients[id] || {}),
     name: v.name.trim(), industry: v.industry.trim(), status: v.status, lead: v.lead, budget: 'budget' in v ? +v.budget || 0 : +(S.clients[id] || {}).budget || 0, goalRoas: 'goalRoas' in v ? +v.goalRoas || 0 : +(S.clients[id] || {}).goalRoas || 0, feePct: 'feePct' in v ? +v.feePct || 0 : +(S.clients[id] || {}).feePct || 0, since: v.since, site: v.site.trim(), channels: picked(f, 'channels'), team: picked(f, 'team') };
+  if (isNew && f.dataset.kind === 'existing') { d.isNew = false; d.onboarding = []; } else if (isNew) { d.isNew = true; d.addedAt = TODAY(); }
   delete d.example; persist('clients', id, d); closeModal(); if (isNew) go('#client-' + id);
 };
 ACT.delClient = el => { const id = el.closest('form').dataset.id, n = S.clients[id]?.name; confirmBox(`Remove ${n}?`, 'Its hub, assets list, info and links are deleted for everyone. Assignments stay on the calendar under Agency.', 'Remove client', () => { taskList().filter(t => t.client === id).forEach(t => edit('tasks', t.id, d => { d.client = ''; }, true)); withId('reports').filter(r => r.client === id).forEach(r => persist('reports', r.id, null, true)); persist('clients', id, null); go('#clients'); }); };
@@ -888,9 +905,10 @@ VIEWS.client = () => {
   const st = CSTAT[c.status] || CSTAT.active, tasks = taskList().filter(x => x.client === id), openT = tasks.filter(x => x.status !== 'done');
   const al = clientAlerts({ ...c, id }, true).filter(a => ALERT_GATE()[a.tag] !== false);
   const tabs = { ...(can('perf') ? { performance: ['Performance', ''] } : {}), ...(can('perf') && String((c.accounts || {}).meta || '').trim() ? { ads: ['Meta ads', ''] } : {}), attention: ['Needs attention', al.length || ''], assets: ['Assets', arr(c.assets).length], info: ['Info', ''], links: ['Links', arr(c.links).length], integrations: ['Integrations', ''], work: ['Work', openT.length] };
-  const tab = tabs[UI.tab] ? UI.tab : Object.keys(tabs)[0];
-  return sec('Client hub', '03', `<span class="st ${st[1]}">${st[0]}</span>`) + `<a class="crumb" href="#clients">← All clients</a>
-  <div class="head"><div><h1>${esc(c.name)} <span class="dim">${esc(c.industry || '')}</span></h1><div class="row" style="margin-top:12px">${chPills(c, id)}<span style="color:var(--muted);font-size:13px">${c.since ? 'Since ' + fD(c.since + '-01', { month: 'short', year: 'numeric' }) : ''}</span>${leadPills(c)}</div></div>
+  const tab = tabs[UI.tab] ? UI.tab : Object.keys(tabs)[0], low = lowRoas(id);
+  const lowNote = low ? `<div class="roas-alert" role="alert"><b>ROAS is ${low.roas.toFixed(2)}x, under ${ROAS_FLOOR}x.</b><span>Last 7 days: ${s$(low.pr)} revenue on ${s$(low.s)} spend.</span>${tab !== 'performance' && tabs.performance ? '<button class="pill sm" data-a="tab" data-t="performance">See performance</button>' : ''}</div>` : '';
+  return sec('Client hub', '03', `<span class="st ${st[1]}">${st[0]}</span>`) + `<a class="crumb" href="#clients">← All clients</a>${lowNote}
+  <div class="head"><div><h1>${esc(c.name)} <span class="dim">${esc(c.industry || '')}</span></h1><div class="row" style="margin-top:12px">${newTag(c)}${chPills(c, id)}<span style="color:var(--muted);font-size:13px">${c.since ? 'Since ' + fD(c.since + '-01', { month: 'short', year: 'numeric' }) : ''}</span>${leadPills(c)}</div></div>
     <div class="row">${can('perf') && M(id) ? `<button class="pill" data-a="repOpen" data-id="${id}">Report PDF</button>` : ''}<button class="pill" data-a="editclient" data-id="${id}">Edit client</button><button class="btn plus" data-a="newtask" data-client="${id}">New assignment</button></div></div>
   <div class="tabs" role="tablist">${Object.entries(tabs).map(([k, [l, n]]) => `<button role="tab" aria-selected="${k === tab}" class="${k === tab ? 'on' : ''}" data-a="tab" data-t="${k}">${l}${n !== '' ? `<em>${n}</em>` : ''}</button>`).join('')}</div>` + (tab === 'attention' ? CT.attention(c, id, al) : CT[tab](c, id, tasks));
 };
