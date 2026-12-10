@@ -152,7 +152,7 @@ A pill under the sidebar logo picks a teammate (`UI.scope`, kept in localStorage
 
 ## Kill List
 
-The page above Board (`#kill`): a shared team to-do list. Docs are `kill/{id}` = `{ text, who (list of team ids; older items hold one id as a string, read through kWho), by, at, done, doneAt, doneBy }`. Anyone with a team seat can add, check off, delete and clear, whatever their role (`canWrite` case `kill`; the app gates it with the `seat` need). Accounts without a seat are refused.
+The page above Board (`#kill`): a shared team to-do list. Docs are `kill/{id}` = `{ text, who (list of team ids; older items hold one id as a string, read through kWho), by, at, done, doneAt, doneBy, doneWho }`. A to-do for two or more people shows a check per person (`kParts`, `CHG.killPart`): each ticks only their own, saved as `doneWho = { teamId: when }`, and `done` turns true once everyone has (an older item marked done without `doneWho` counts as everyone). `canWrite` enforces it: only your own entry in `doneWho` may change, `done` must match everyone having checked, and `who` can't change in the same write. The app badge counts only to-dos where your own part is open (`kOwes`). Anyone with a team seat can add, check off, delete and clear, whatever their role (`canWrite` case `kill`; the app gates it with the `seat` need). Accounts without a seat are refused.
 
 ## Email invites
 

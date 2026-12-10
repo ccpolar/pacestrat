@@ -347,7 +347,7 @@ function appChrome(here) {
   document.title = lab && UI.route !== 'overview' ? lab + ' · Pace HQ' : 'Pace HQ';
   // The app icon shows what's yours to do: your open Kill List items plus your assignments due today or late.
   if (!navigator.setAppBadge || !UI.loaded) return;
-  const mid = meId(), n = !mid ? 0 : killOpen().filter(k => kWho(k).includes(mid)).length + withId('tasks').filter(t => t.status !== 'done' && isDate(t.date) && t.date <= TODAY() && arr(t.who).includes(mid)).length;
+  const mid = meId(), n = !mid ? 0 : killOpen().filter(k => kOwes(k, mid)).length + withId('tasks').filter(t => t.status !== 'done' && isDate(t.date) && t.date <= TODAY() && arr(t.who).includes(mid)).length;
   if (n !== appChrome.n) { appChrome.n = n; (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); }
 }
 /* ── Updates: a window left open (the desktop app often is) learns about a new deploy ──
@@ -626,12 +626,22 @@ const killOpen = () => withId('kill').filter(k => !k.done);
 // Who a to-do is for: a list now; older items saved one id as a string.
 const kWho = k => (Array.isArray(k.who) ? k.who : [k.who]).filter(x => x && S.team[x]);
 const mayKill = k => !kWho(k).length || kWho(k).includes(meId());
+// Several people: each checks off their own part. doneWho = { teamId: when }; an older item marked done counts as everyone.
+const kParts = k => { const w = kWho(k); if (w.length < 2) return null; const d = k.doneWho && typeof k.doneWho === 'object' ? k.doneWho : k.done ? Object.fromEntries(w.map(x => [x, k.doneAt || ''])) : {}; return w.map(x => ({ id: x, on: x in d, at: d[x] || '' })); };
+const kOwes = (k, mid) => !k.done && kWho(k).includes(mid) && !(kParts(k) || []).some(p => p.id === mid && p.on);
+const kFirst = id => tname(id).split(' ')[0];
 VIEWS.kill = () => {
   const mid = meId(), f = UI.killWho || '', inF = k => !f || kWho(k).includes(f);
   const open = killOpen().filter(inF).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
   const done = withId('kill').filter(k => k.done && inF(k)).sort((a, b) => String(b.doneAt || '').localeCompare(String(a.doneAt || '')));
   const by = (id, pre) => tname(id) ? `${pre} ${esc(tname(id).split(' ')[0])} ` : pre + ' ';
-  const row = k => `<div class="kl-row${k.done ? ' done' : ''}"><label class="kl-chk"><input type="checkbox" data-c="killDone" data-id="${k.id}" ${k.done ? 'checked' : ''} ${mayKill(k) ? '' : `disabled title="Only ${esc(kWho(k).map(x => tname(x).split(' ')[0]).join(' or '))} can check this off"`} aria-label="${k.done ? 'Not done yet' : 'Done'}: ${esc(k.text)}"><i aria-hidden="true"></i></label>
+  const multi = k => { const ps = kParts(k), n = ps.filter(p => p.on).length;
+    return `<div class="kl-row multi${k.done ? ' done' : ''}"><span class="kl-prog${k.done ? ' all' : ''}" role="img" aria-label="${n} of ${ps.length} done"><i>${k.done ? '' : n + '/' + ps.length}</i></span>
+    <div class="kl-t"><span>${esc(k.text)}</span><small>${k.done ? 'Killed by ' + esc(ps.map(p => kFirst(p.id)).join(' & ')) + ' ' + killAgo(k.doneAt) : by(k.by, 'Added by') + killAgo(k.at) + ` · ${n} of ${ps.length} done`}</small>
+      <div class="kl-parts">${ps.map(p => { const mine = p.id === mid, nm = esc(kFirst(p.id));
+        return `<label class="kl-part${p.on ? ' on' : ''}${mine ? ' mine' : ''}" title="${p.on ? nm + ' finished' + (p.at ? ' ' + esc(killAgo(p.at)) : '') : mine ? 'Check off your part' : 'Waiting on ' + nm}"><input type="checkbox" data-c="killPart" data-id="${k.id}" data-who="${p.id}" ${p.on ? 'checked' : ''} ${mine ? '' : 'disabled'} aria-label="${mine ? 'Your part' : nm + '\u2019s part'}${p.on ? ', done' : ''}: ${esc(k.text)}"><i aria-hidden="true"></i><span>${mine ? 'You' : nm}</span></label>`; }).join('')}</div></div>
+    <button class="icon kl-x" data-a="killDel" data-id="${k.id}" aria-label="Delete: ${esc(k.text)}">×</button></div>`; };
+  const row = k => kParts(k) ? multi(k) : `<div class="kl-row${k.done ? ' done' : ''}"><label class="kl-chk"><input type="checkbox" data-c="killDone" data-id="${k.id}" ${k.done ? 'checked' : ''} ${mayKill(k) ? '' : `disabled title="Only ${esc(kWho(k).map(x => tname(x).split(' ')[0]).join(' or '))} can check this off"`} aria-label="${k.done ? 'Not done yet' : 'Done'}: ${esc(k.text)}"><i aria-hidden="true"></i></label>
     <div class="kl-t"><span>${esc(k.text)}</span><small>${k.done ? by(k.doneBy, 'Killed by') + killAgo(k.doneAt) : by(k.by, 'Added by') + killAgo(k.at)}${kWho(k).length ? ` · for ${esc(kWho(k).map(x => tname(x).split(' ')[0]).join(', '))}` : ''}</small></div>
     ${kWho(k).length ? avs(kWho(k)) : ''}<button class="icon kl-x" data-a="killDel" data-id="${k.id}" aria-label="Delete: ${esc(k.text)}">×</button></div>`;
   const shown = UI.killAll ? done : done.slice(0, 15);
@@ -650,6 +660,16 @@ FORMS.kill = (v, f) => {
   setTimeout(() => { const i = $('#kl-text'); if (i) { i.value = ''; i.focus(); } }, 30);
 };
 CHG.killDone = el => { const mid = meId(), k = S.kill[el.dataset.id]; if (k && !mayKill(k)) { toast('Only ' + kWho(k).map(x => tname(x).split(' ')[0]).join(' or ') + ' can check this off.'); return render(true); } edit('kill', el.dataset.id, d => { d.done = el.checked; if (el.checked) { d.doneAt = new Date().toISOString(); d.doneBy = mid || ''; } else { delete d.doneAt; delete d.doneBy; } }); };
+CHG.killPart = el => {
+  const mid = meId(), k = S.kill[el.dataset.id];
+  if (!k || el.dataset.who !== mid) { toast('Only ' + kFirst(el.dataset.who) + ' can check off their part.'); return render(true); }
+  edit('kill', el.dataset.id, d => {
+    const w = kWho(d), parts = Object.fromEntries((kParts(d) || []).filter(p => p.on).map(p => [p.id, p.at || new Date().toISOString()]));
+    if (el.checked) parts[mid] = new Date().toISOString(); else delete parts[mid];
+    d.doneWho = parts; d.done = w.every(x => x in parts);
+    if (d.done) { d.doneAt = new Date().toISOString(); d.doneBy = mid; } else { delete d.doneAt; delete d.doneBy; }
+  });
+};
 ACT.killDel = el => persist('kill', el.dataset.id, null);
 /* The add form's "for whom": a dropdown of checkboxes, so a to-do can be for several people. */
 const killWhoLabel = ids => !ids.length ? 'Anyone' : ids.length === 1 ? tname(ids[0]).split(' ')[0] : ids.length === 2 ? ids.map(x => tname(x).split(' ')[0]).join(' & ') : ids.length + ' people';
