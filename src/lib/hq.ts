@@ -95,8 +95,9 @@ const without = (o: Json | null | undefined, keys: string[]) => {
   keys.forEach(k => delete c[k])
   return JSON.stringify(c)
 }
-/** Who has checked off their part of a Kill List to-do; an older to-do marked done counts as everyone. */
+/** Who has checked off a Kill List to-do. One person: done says it. Several: doneWho, or everyone for an older item marked done. */
 function killParts(d: Json, who: string[]) {
+  if (who.length < 2) return d.done ? [...who] : []
   const dw = d.doneWho && typeof d.doneWho === 'object' && !Array.isArray(d.doneWho) ? Object.keys(d.doneWho as Json) : d.done ? who : []
   return who.filter(x => dw.includes(x)).sort()
 }
@@ -109,17 +110,14 @@ export function canWrite(user: HqUser, docs: Docs, path: string, after: Json | n
   const before0 = docs.get(path)?.data ?? null
   // Kill List: only the people a to-do is for may check it off or reopen it (anyone, if it's for no one). Owners too.
   // With several people, each checks off their own part (doneWho); it's done once everyone has.
+  // Editing who it's for may carry marks over, but never adds or removes anyone else's.
   if (p.col === 'kill' && before0 && after) {
     const whoOf = (d: Json) => (Array.isArray(d.who) ? d.who : [d.who]).filter(Boolean).map(String)
-    const who = whoOf(before0), seat = seatOf(user, docs) ?? ''
-    if (who.length > 1) {
-      const a = killParts(after, who), b = killParts(before0, who)
-      if (a.join() !== b.join() || !!before0.done !== !!after.done) {
-        if (whoOf(after).sort().join() !== [...who].sort().join()) return false
-        if ([...a, ...b].some(x => a.includes(x) !== b.includes(x) && x !== seat)) return false
-        if (!!after.done !== (a.length === who.length)) return false
-      }
-    } else if (!!before0.done !== !!after.done && who.length && !who.includes(seat)) return false
+    const whoB = whoOf(before0), whoA = whoOf(after), seat = seatOf(user, docs) ?? ''
+    const mB = killParts(before0, whoB), mA = killParts(after, whoA)
+    if (mA.some(x => !mB.includes(x) && x !== seat)) return false
+    if (mB.some(x => whoA.includes(x) && !mA.includes(x) && x !== seat)) return false
+    if (whoA.length > 1 && !!after.done !== (mA.length === whoA.length)) return false
   }
   if (isOwner(user)) return true
   const uid = String(user.id)
