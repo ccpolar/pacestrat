@@ -2,7 +2,7 @@ import type { Payload } from 'payload'
 
 import { loadDocs, writeDoc } from './hq'
 import { localNow } from './hq-reports'
-import { key, rows, windsor, WindsorError, type Con } from './hq-windsor'
+import { key, rows, windsor, windsorFields, WindsorError, type Con } from './hq-windsor'
 
 /* The hourly Windsor.ai sync (netlify/functions/hq-windsor.mts → /hq/api/windsor/run).
    It does the same pull as Sync now on the Integrations page (ACT.wSync in
@@ -40,7 +40,7 @@ export async function syncWindsor(payload: Payload, budgetMs = 20000) {
   if (!key()) return { skipped: 'WINDSOR_API_KEY is not set' }
   const docs = await loadDocs(payload)
   const wd = docs.get('integrations/windsor'), w = (wd?.data || {}) as Json
-  const accounts = (w.accounts || {}) as Record<string, { id: string }[]>, fields = (w.fields || {}) as Record<string, { o?: string; r?: string }>
+  const accounts = (w.accounts || {}) as Record<string, { id: string }[]>, { fields, changed: fieldsFixed } = windsorFields(w.fields)
   if (w.example || !Object.values(accounts).some(l => arr(l).length)) return { skipped: 'no Windsor accounts loaded' }
 
   const clients = [...docs].filter(([p, d]) => p.startsWith('clients/') && !(d.data as Json).example)
@@ -112,7 +112,7 @@ export async function syncWindsor(payload: Payload, budgetMs = 20000) {
 
   const n = Object.keys(per).length
   await noteRun(payload, { at: now, ok: !waiting.length, clients: n, rows: rowsIn, ...(waiting.length ? { waiting } : {}), ...(errors.length ? { errors: errors.slice(0, 3) } : {}), notes: notes.slice(0, 6) },
-    n ? { lastSync: now, lastResult: { ok: true, clients: n, rows: rowsIn, notes: notes.slice(0, 6), auto: true } } : {})
+    { ...(n ? { lastSync: now, lastResult: { ok: true, clients: n, rows: rowsIn, notes: notes.slice(0, 6), auto: true } } : {}), ...(fieldsFixed ? { fields } : {}) })
   return { clients: n, rows: rowsIn, waiting, errors, ms: Date.now() - t0 }
 }
 

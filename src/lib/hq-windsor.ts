@@ -75,3 +75,21 @@ export function fieldsOf(con: Con) {
   }
   return fieldCache.get(con)!
 }
+
+/* Pinterest purchases. Windsor's transactions / transactionrevenue (and conversions) for
+   Pinterest count every Pinterest Tag event, page visits and add to carts included, which
+   made Pinterest revenue and ROAS hundreds of times too high. Use checkouts only, credited
+   to clicks and views (not saves and close-ups), summed from the two field pairs. */
+export const PIN_FIELDS = { o: 'total_click_checkout,total_view_checkout', r: 'total_click_checkout_value,total_view_checkout_value' }
+const PIN_ALL_EVENTS = /^(transactions|conversions|total_conversions|transactionrevenue|conversion_value|total_conversions_value)$/
+
+type FieldSet = Record<string, { o?: string; r?: string }>
+/** The field settings to pull with: saved ones, with Pinterest's all-events fields swapped for checkouts. */
+export function windsorFields(saved: unknown): { fields: FieldSet; changed: boolean } {
+  const fields: FieldSet = { ...((saved && typeof saved === 'object' ? saved : {}) as FieldSet) }
+  const p = fields.pinterest || {}, fix = (v: string | undefined, d: string) => (!v || PIN_ALL_EVENTS.test(v.trim()) ? d : v)
+  const next = { o: fix(p.o, PIN_FIELDS.o), r: fix(p.r, PIN_FIELDS.r) }
+  const changed = next.o !== p.o || next.r !== p.r
+  fields.pinterest = { ...p, ...next }
+  return { fields, changed }
+}

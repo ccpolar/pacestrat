@@ -4,7 +4,7 @@ import type { Payload } from 'payload'
 import { loadDocs, writeDoc } from './hq'
 import { klaviyoFor } from './hq-klaviyo'
 import { mailReady, sendMail } from './hq-mail'
-import { key as windsorKey, windsorData, type Con } from './hq-windsor'
+import { key as windsorKey, windsorData, type Con, windsorFields } from './hq-windsor'
 
 /* Scheduled client reports. A report (reports/<id> in the workspace) has a
    client, a cadence, the next send date and recipients. Once a day per report,
@@ -81,7 +81,7 @@ function stored(docs: Docs, cid: string, ch: string, from: string, to: string): 
 }
 
 async function fromWindsor(docs: Docs, con: Con, account: string, from: string, to: string): Promise<Series> {
-  const f = ((docs.get('integrations/windsor')?.data as { fields?: Record<string, { o?: string; r?: string }> } | undefined)?.fields || {})[con] || {}
+  const f = windsorFields((docs.get('integrations/windsor')?.data as { fields?: unknown } | undefined)?.fields).fields[con] || {}
   const os = list(f.o), rs = list(f.r), n = dayCount(from, to), t = zeros(n)
   for (let g = 0; g < Math.max(1, os.length, rs.length); g++) {
     const fields = ['date', 'account_id', ...(g ? [] : ['spend']), os[g], rs[g]].filter(Boolean) as string[]

@@ -1390,8 +1390,13 @@ const WNAME = { facebook: 'Meta Ads', google_ads: 'Google Ads', pinterest: 'Pint
 const WCAND = {
   facebook: { o: ['actions_purchase', 'actions_omni_purchase', 'transactions', 'conversions'], r: ['action_values_purchase', 'action_values_omni_purchase', 'transactionrevenue', 'conversion_value'] },
   google_ads: { o: ['conversions', 'transactions', 'all_conversions'], r: ['conversion_value', 'conversions_value', 'transactionrevenue', 'all_conversions_value'] },
-  pinterest: { o: ['transactions', 'total_checkout', 'conversions'], r: ['transactionrevenue', 'total_checkout_value', 'conversion_value'] },
+  // Checkouts only, from clicks and views. transactions / conversions count every Pinterest Tag event (page visits, add to carts).
+  pinterest: { o: ['total_click_checkout,total_view_checkout', 'total_checkout'], r: ['total_click_checkout_value,total_view_checkout_value', 'total_checkout_value'] },
 };
+// Same swap as windsorFields in src/lib/hq-windsor.ts: saved Pinterest settings still on the all-events fields move to checkouts.
+const PIN_ALL = /^(transactions|conversions|total_conversions|transactionrevenue|conversion_value|total_conversions_value)$/;
+const wFields = w => { const f = { ...(w.fields || {}) }, p = f.pinterest || {}, fix = (v, d) => !v || PIN_ALL.test(String(v).trim()) ? d : v;
+  f.pinterest = { ...p, o: fix(p.o, WCAND.pinterest.o[0]), r: fix(p.r, WCAND.pinterest.r[0]) }; return f; };
 const wList = v => String(v || '').split(',').map(x => x.trim()).filter(Boolean);
 const WDAYS = 180;
 const WUI = { busy: '', msg: '', err: '' };
@@ -1454,7 +1459,7 @@ ACT.wSync = async () => {
       const known = new Set(arr((w.accounts || {})[con]).map(x => normId(x.id)));
       const mapped = clientList().filter(c => (c.accounts || {})[ch] && known.has(normId(c.accounts[ch])));
       if (!mapped.length) continue;
-      const f = (w.fields || {})[con] || {}, ids = [...new Set(mapped.map(c => String(c.accounts[ch])))];
+      const f = wFields(w)[con] || {}, ids = [...new Set(mapped.map(c => String(c.accounts[ch])))];
       WUI.msg = `Pulling ${WNAME[con]} for ${mapped.length} client${mapped.length === 1 ? '' : 's'}`; render(true);
       // One pull per field pair (a field setting can list several); spend rides on the first.
       const os = wList(f.o), rs = wList(f.r), rows = [];
@@ -1479,7 +1484,7 @@ ACT.wSync = async () => {
       await persist('metrics', cid, { start: from, days: WDAYS, ch: { ...keep, ...chans }, syncedAt: now, source: { ...(old && !old.example ? old.source || {} : {}), ...Object.fromEntries(Object.keys(chans).map(k => [k, 'windsor'])) } }, true);
     }
     let tz = ''; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
-    await intEdit('windsor', d => { if (tz) d.tz = tz; d.lastSync = now; d.lastResult = { ok: true, clients: Object.keys(per).length, rows: rowsIn, notes: notes.slice(0, 6) }; });
+    await intEdit('windsor', d => { if (tz) d.tz = tz; d.fields = wFields(d); d.lastSync = now; d.lastResult = { ok: true, clients: Object.keys(per).length, rows: rowsIn, notes: notes.slice(0, 6) }; });
     WUI.msg = `Synced ${Object.keys(per).length} client${Object.keys(per).length === 1 ? '' : 's'}, ${fD(from)} to ${fD(to)}.`;
   } catch (e) { WUI.err = werr(e); WUI.msg = ''; await intEdit('windsor', d => { d.lastResult = { ok: false, error: WUI.err, at: new Date().toISOString() }; }, true); }
   WUI.busy = ''; render(true);
@@ -1499,7 +1504,7 @@ function windsorCard() {
   const st = w.lastSync ? ['Synced ' + ago(w.lastSync), 'good'] : has ? ['Accounts loaded', 'warn'] : ['Not connected', 'mute'];
   const rows = cl.map(c => `<tr><td><b>${esc(c.name)}</b></td>${Object.entries(WCH).map(([ch, con]) => { const list = acc[con] || [], cur = String((c.accounts || {})[ch] || ''), known = !cur || list.some(a => normId(a.id) === normId(cur));
     return `<td>${list.length ? `<select class="in" id="wm-${c.id}-${ch}" data-c="wMap" data-id="${c.id}" data-k="${ch}" aria-label="${esc(c.name)} ${WNAME[con]} account"><option value="">Not used</option>${known ? '' : `<option value="${esc(cur)}" selected>${esc(cur)} (not in Windsor)</option>`}${list.map(a => `<option value="${esc(a.id)}" ${normId(a.id) === normId(cur) ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>` : '<small style="color:var(--muted)">No accounts</small>'}</td>`; }).join('')}</tr>`).join('');
-  const fieldsRow = Object.values(WCH).filter(con => (acc[con] || []).length).map(con => { const f = (w.fields || {})[con] || {};
+  const fieldsRow = Object.values(WCH).filter(con => (acc[con] || []).length).map(con => { const f = wFields(w)[con] || {};
     return `<div class="kv" style="grid-template-columns:110px 1fr 1fr;gap:8px"><dt>${WNAME[con]}</dt><dd><input class="in" id="wf-${con}-o" data-c="wField" data-con="${con}" data-k="o" value="${esc(f.o || '')}" placeholder="Purchases field" aria-label="${WNAME[con]} purchases field"></dd><dd><input class="in" id="wf-${con}-r" data-c="wField" data-con="${con}" data-k="r" value="${esc(f.r || '')}" placeholder="Revenue field" aria-label="${WNAME[con]} revenue field"></dd></div>`; }).join('');
   return `<div class="card wcard">
     <div class="int"><div class="top"><span class="mono" style="background:var(--accent)">W</span><span style="flex:1"><b>Windsor.ai</b><small>Live Meta, Google Ads and Pinterest numbers</small></span><span class="st ${st[1]}">${st[0]}</span></div></div>
