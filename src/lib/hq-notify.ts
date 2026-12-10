@@ -4,6 +4,7 @@ import { after } from 'next/server'
 import type { Payload } from 'payload'
 
 import { loadDocs, writeDoc } from './hq'
+import { postDiscord } from './hq-discord'
 
 /* Notifications: the bell in Pace HQ's top left.
    Each one is a document, inbox/<id> = { to, kind, title, sub, href, at, by, about, read },
@@ -17,7 +18,9 @@ import { loadDocs, writeDoc } from './hq'
 
    They are made here, on the server, after a change is saved (the db route and
    Claude's tools call notifyChange), after the hourly Windsor sync (notifyRoas) and
-   after a report goes out (notifyReport). Keep the rules in step with hq/CURSOR.md. */
+   after a report goes out (notifyReport). Each event is also posted once to Discord
+   when DISCORD_WEBHOOK_URL is set (hq-discord.ts), worded for the team as a whole.
+   Keep the rules in step with hq/CURSOR.md. */
 
 type Json = Record<string, unknown>
 type Docs = Awaited<ReturnType<typeof loadDocs>>
@@ -91,8 +94,8 @@ function later(job: () => Promise<unknown>) {
   try { after(run) } catch { void run() }
 }
 
-/** What a saved change should tell the team. before is the document as it was (null: new), after as saved (null: deleted). */
-export function notesFor(docs: Docs, path: string, before: Json | null, after: Json | null, actor: string | null): Note[] {
+/** The events a saved change makes. before is the document as it was (null: new), after as saved (null: deleted). */
+function eventsFor(docs: Docs, path: string, before: Json | null, after: Json | null, actor: string | null): Ev[] {
   const [col, id] = path.split('/'), evs: Ev[] = []
   if (!before && !after) return []
   const byName = first(nameOf(docs, actor)) || 'Someone'
@@ -139,14 +142,19 @@ export function notesFor(docs: Docs, path: string, before: Json | null, after: J
       if (joined.length) ev({ kind: 'client', about: joined, href, title: to => `${W(to)} added ${P(joined, to)} to ${name}`, sub: () => 'Client team' })
     }
   }
-  return expand(docs, evs, actor)
+  return evs
 }
+/** The same, written for each person on the team. */
+export const notesFor = (docs: Docs, path: string, before: Json | null, after: Json | null, actor: string | null): Note[] => expand(docs, eventsFor(docs, path, before, after, actor), actor)
+
+/** Posts events to Discord, worded for nobody in particular ("Olive assigned Sam"). */
+export const announce = (evs: Ev[]) => postDiscord(evs.map(e => ({ kind: e.kind, title: e.title(''), sub: e.sub?.(''), href: e.href ?? '' })))
 
 /** Called after a change is saved: works out what to tell the team, after the response goes out. */
 export function notifyChange(payload: Payload, docs: Docs, path: string, after: Json | null, actor: string | null) {
   const before = (docs.get(path)?.data as Json | undefined) ?? null
-  const notes = notesFor(docs, path, before, after, actor)
-  if (notes.length) later(() => deliver(payload, notes))
+  const evs = eventsFor(docs, path, before, after, actor)
+  if (evs.length) later(() => Promise.all([deliver(payload, expand(docs, evs, actor)), announce(evs)]))
 }
 
 /* ── ROAS under the floor ───────────────────────────────────────────────
@@ -193,6 +201,7 @@ export async function notifyRoas(payload: Payload) {
   else await payload.create({ collection: 'hq-docs', data: { path: ROAS_PATH, col: 'secret', data }, overrideAccess: true })
   const notes = expand(docs, evs, null)
   await deliver(payload, notes, docs)
+  if (evs.length) await announce(evs)
   return { low: Object.keys(low).length, sent: notes.length }
 }
 
@@ -209,5 +218,6 @@ export async function notifyReport(payload: Payload, id: string, res: { ok: bool
     : { kind: 'report-fail', about, href: '#reports', title: () => `${label} didn't send`, sub: () => String(res.error || 'Unknown error').slice(0, 200) }
   // A failed send is news to whoever pressed the button too.
   await deliver(payload, expand(docs, [ev], res.ok ? actor : null), docs)
+  await announce([ev])
 }
 

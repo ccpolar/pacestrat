@@ -1159,6 +1159,7 @@ VIEWS.integrations = () => {
   ${windsorCard()}
   ${klaviyoCard()}
   ${gcalCard()}
+  ${discordCard()}
   <div class="grid g3" style="margin-top:12px">${INTS.filter(it => VIA_W[it.id]).map(card).join('')}</div>
   ${sec('Connected by hand', '', `<span>${ok} of ${manual.length} cleared</span>`, 'sub')}
   <div class="grid g3">${manual.map(card).join('')}</div>`;
@@ -1737,6 +1738,42 @@ function gcalCard() {
       : '<p class="fact">Google Calendar isn’t set up on the server yet. Steps 1 and 2 first.</p>'}
     ${GUI.msg ? `<p class="wmsg" role="status">${esc(GUI.msg)}</p>` : ''}${GUI.err ? `<p class="wmsg bad" role="alert">${esc(GUI.err)}</p>` : ''}
     ${on && !GUI.err && lr && !lr.ok && lr.error ? `<p class="wmsg bad">Last sync: ${esc(lr.error)}</p>` : ''}
+  </div>`;
+}
+
+/* The Discord panel on Integrations: every notification also posts to a Discord channel.
+   The webhook URL stays on the server (DISCORD_WEBHOOK_URL); this only asks whether it's set and sends a test. */
+const DUI = { state: '', configured: false, canRun: false, busy: false, msg: '', err: '' };
+async function dapi(body) {
+  const res = await fetch('/hq/api/discord', { method: body ? 'POST' : 'GET', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  if (res.status === 401) { location.href = '/hq/login'; throw { code: 'unauthenticated' }; }
+  const b = await res.json().catch(() => ({}));
+  if (!res.ok) throw { code: b.code || 'unavailable', message: b.message || '' };
+  return b;
+}
+function dLoad() {
+  if (DUI.state) return; DUI.state = 'loading';
+  dapi().then(b => Object.assign(DUI, { configured: !!b.configured, canRun: !!b.canRun, state: 'ready' })).catch(() => { DUI.state = 'failed'; }).finally(() => { if (location.hash === '#integrations') render(true); });
+}
+ACT.dTest = async () => {
+  if (DUI.busy) return; DUI.busy = true; DUI.msg = DUI.err = ''; render(true);
+  try { await dapi({ action: 'test' }); DUI.msg = 'Test message sent. Check the Discord channel.'; } catch (e) { DUI.err = e && e.message ? e.message : 'Couldn’t reach Discord. Try again.'; }
+  DUI.busy = false; render(true);
+};
+function discordCard() {
+  dLoad();
+  const st = DUI.configured ? ['Connected', 'good'] : ['Not connected', 'mute'];
+  return `<div class="card wcard" style="margin-top:12px">
+    <div class="int"><div class="top"><span class="mono" style="background:#5865F2;color:#fff">D</span><span style="flex:1"><b>Discord</b><small>Every Pace HQ notification, posted to a Discord channel</small></span><span class="st ${st[1]}">${st[0]}</span></div></div>
+    <ol class="wsteps">
+      <li><b>Make a webhook.</b> In Discord: the channel’s settings, Integrations, Webhooks, New Webhook, Copy Webhook URL.</li>
+      <li><b>Add it to the site.</b> ${DUI.configured ? 'Done: the webhook is set on the server.' : 'Put the URL on Netlify as <code>DISCORD_WEBHOOK_URL</code>, then redeploy. Keep it out of chats and documents: anyone with it can post to the channel.'}</li>
+      <li><b>That’s it.</b> New assignments, Kill List to-dos, clients, ROAS drops and recoveries, and report sends post to the channel as they happen.</li>
+    </ol>
+    ${DUI.state === 'failed' ? '<p class="wmsg bad">Couldn’t check Discord. Reload the page to try again.</p>'
+      : DUI.state !== 'ready' ? '<p class="wmsg">Checking Discord</p>'
+      : DUI.configured && DUI.canRun ? `<div class="row"><button class="btn solid" data-a="dTest" ${DUI.busy ? 'disabled' : ''}>${DUI.busy ? 'Sending' : 'Send a test message'}</button></div>` : ''}
+    ${DUI.msg ? `<p class="wmsg" role="status">${esc(DUI.msg)}</p>` : ''}${DUI.err ? `<p class="wmsg bad" role="alert">${esc(DUI.err)}</p>` : ''}
   </div>`;
 }
 

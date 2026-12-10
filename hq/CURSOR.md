@@ -193,6 +193,8 @@ What makes a notification (`about` in brackets):
 - **ROAS.** After each hourly Windsor sync (`notifyRoas`), using the same test as the red alert (7-day paid ROAS under 2.5x on at least $100), when a client drops under and again when it's back over [the client's lead and team]. `notify/roas` (`col: secret`) remembers which clients are under, so nobody hears twice.
 - **Reports.** Sent, or failed to send [the client's lead and team]. A failed Send now is unread for whoever pressed it too.
 
+**Discord.** With `DISCORD_WEBHOOK_URL` set on Netlify, every event is also posted once to that Discord channel (`src/lib/hq-discord.ts`). Posts are worded for the team as a whole ("Olive assigned Sam and Kai") and link into HQ. Mentions are switched off, so nothing can ping @everyone. The URL is a secret: it stays in the environment and never goes into the workspace, the repo or a response. The Integrations page shows whether it is set and has Send a test message (`/hq/api/discord`, integrations permission). A Discord failure is logged and never blocks saving.
+
 Hooks: the db route PUT and DELETE, and `save()` in `hq-mcp.ts`, call `notifyChange`. `syncWindsor` calls `notifyRoas`. `sendReport` calls `notifyReport`. A new rule goes in `notesFor()`.
 
 ## Next steps
