@@ -14,7 +14,8 @@ import { pushNotes, type PushNote } from './hq-push'
 
    Everyone on the team hears about everything. Each event is written once per
    seat, worded for that person ("assigned you"). Whoever made the change gets it
-   already read, so it's in their list but never counts as new. `about` lists the
+   already read, so it's in their list but never counts as new, unless they gave the
+   work to themselves (an assignment, a to-do, a client): then it's new and pushed like anyone's. `about` lists the
    people the event concerns, and `by` who made it; the panel's person filter uses both.
 
    They are made here, on the server, after a change is saved (the db route and
@@ -27,7 +28,8 @@ type Json = Record<string, unknown>
 type Docs = Awaited<ReturnType<typeof loadDocs>>
 export type Note = { to: string; kind: string; title: string; sub?: string; href?: string; by?: string | null; about?: string[]; read?: boolean }
 /** One event, before it's written for each person: title and sub may depend on who reads them. */
-type Ev = { kind: string; about: string[]; href?: string; title: (to: string) => string; sub?: (to: string) => string }
+/** assign: this event gives someone work. Then whoever made it hears it too, as new, if they gave it to themselves. */
+type Ev = { kind: string; about: string[]; assign?: boolean; href?: string; title: (to: string) => string; sub?: (to: string) => string }
 
 const KEEP = 150, DAYS = 60
 const ids = (v: unknown) => (Array.isArray(v) ? v : v ? [v] : []).filter(Boolean).map(String)
@@ -64,7 +66,7 @@ function people(docs: Docs, list: string[], to: string, actor?: string | null) {
 /** Writes one event for every seat on the team: unread, except for the person who made it. */
 function expand(docs: Docs, evs: Ev[], actor: string | null): Note[] {
   const all = seats(docs)
-  return evs.flatMap(e => all.map(to => ({ to, kind: e.kind, title: e.title(to), sub: e.sub?.(to), href: e.href, by: actor, about: [...new Set(e.about)], read: !!actor && to === actor })))
+  return evs.flatMap(e => all.map(to => ({ to, kind: e.kind, title: e.title(to), sub: e.sub?.(to), href: e.href, by: actor, about: [...new Set(e.about)], read: !!actor && to === actor && !(e.assign && e.about.includes(actor)) })))
 }
 
 /** Writes notifications, then trims each person's list to the newest KEEP and the last DAYS days. */
@@ -106,6 +108,8 @@ function eventsFor(docs: Docs, path: string, before: Json | null, after: Json | 
   const byName = first(nameOf(docs, actor)) || 'Someone'
   const W = (to: string) => (actor && to === actor ? 'You' : byName)
   const P = (list: string[], to: string) => people(docs, list, to, actor)
+  // Someone giving work to only themselves, read by anyone else: "Olive took on", not "Olive assigned Olive".
+  const solo = (list: string[], to: string) => !!actor && to !== actor && list.length === 1 && list[0] === actor
   const ev = (e: Ev) => evs.push({ ...e, about: e.about.filter(s => docs.has('team/' + s)) })
 
   if (col === 'tasks') {
@@ -113,11 +117,11 @@ function eventsFor(docs: Docs, path: string, before: Json | null, after: Json | 
     const where = [cn, fmtDay(d.date)].filter(Boolean).join(' · ')
     const href = d.client && after ? '#client-' + d.client : '#calendar'
     const wA = ids(after?.who), wB = ids(before?.who)
-    if (!before) ev({ kind: 'task', about: wA, href, title: to => wA.length ? `${W(to)} assigned ${P(wA, to)}: ${title}` : `${W(to)} added ${title}`, sub: () => where })
+    if (!before) ev({ kind: 'task', assign: true, about: wA, href, title: to => solo(wA, to) ? `${byName} took on ${title}` : wA.length ? `${W(to)} assigned ${P(wA, to)}: ${title}` : `${W(to)} added ${title}`, sub: () => where })
     else if (!after) ev({ kind: 'task', about: wB, href: '#calendar', title: to => `${W(to)} removed ${title}`, sub: () => where })
     else {
       const added = wA.filter(x => !wB.includes(x))
-      if (added.length) ev({ kind: 'task', about: added, href, title: to => `${W(to)} added ${P(added, to)} to ${title}`, sub: () => where })
+      if (added.length) ev({ kind: 'task', assign: true, about: added, href, title: to => solo(added, to) ? `${byName} joined ${title}` : `${W(to)} added ${P(added, to)} to ${title}`, sub: () => where })
       if (str(before.date) !== str(after.date) && isDate(after.date)) ev({ kind: 'task', about: wA, href, title: () => `${title} moved to ${fmtDay(after.date)}`, sub: to => [cn, isDate(before.date) ? 'was ' + fmtDay(before.date) : '', 'by ' + (W(to) === 'You' ? 'you' : byName)].filter(Boolean).join(' · ') })
       if (str(before.status) !== str(after.status) && after.status === 'review') {
         const lead = ids(dataOf(docs, 'clients/' + String(after.client || ''))?.lead)
@@ -128,10 +132,10 @@ function eventsFor(docs: Docs, path: string, before: Json | null, after: Json | 
 
   if (col === 'kill') {
     const d = (after || before)!, text = str(d.text) || 'a to-do', wA = ids(after?.who), wB = ids(before?.who)
-    if (!before) ev({ kind: 'kill', about: wA, href: '#kill', title: to => `${W(to)} added ${text} to the Kill List`, sub: to => [wA.length ? 'For ' + P(wA, to) : 'For anyone', str(d.note).slice(0, 120)].filter(Boolean).join(' · ') })
+    if (!before) ev({ kind: 'kill', assign: true, about: wA, href: '#kill', title: to => `${W(to)} added ${text} to the Kill List`, sub: to => [wA.length ? 'For ' + P(wA, to) : 'For anyone', str(d.note).slice(0, 120)].filter(Boolean).join(' · ') })
     else if (after) {
       const added = wA.filter(x => !wB.includes(x))
-      if (added.length) ev({ kind: 'kill', about: added, href: '#kill', title: to => `${W(to)} added ${P(added, to)} to ${text}`, sub: () => 'Kill List' })
+      if (added.length) ev({ kind: 'kill', assign: true, about: added, href: '#kill', title: to => solo(added, to) ? `${byName} joined ${text}` : `${W(to)} added ${P(added, to)} to ${text}`, sub: () => 'Kill List' })
       if (after.done && !before.done) ev({ kind: 'kill', about: [...ids(after.by), ...wA], href: '#kill', title: () => `${text} is done`, sub: to => 'Kill List · checked off by ' + (W(to) === 'You' ? 'you' : byName) })
     }
   }
@@ -143,8 +147,8 @@ function eventsFor(docs: Docs, path: string, before: Json | null, after: Json | 
     else {
       const newLead = lA.filter(x => !ids(before.lead).includes(x))
       const joined = ids(after.team).filter(x => !ids(before.team).includes(x) && !lA.includes(x))
-      if (newLead.length) ev({ kind: 'client', about: newLead, href, title: to => `${W(to)} made ${P(newLead, to)} the lead on ${name}`, sub: () => 'Client' })
-      if (joined.length) ev({ kind: 'client', about: joined, href, title: to => `${W(to)} added ${P(joined, to)} to ${name}`, sub: () => 'Client team' })
+      if (newLead.length) ev({ kind: 'client', assign: true, about: newLead, href, title: to => solo(newLead, to) ? `${byName} took the lead on ${name}` : `${W(to)} made ${P(newLead, to)} the lead on ${name}`, sub: () => 'Client' })
+      if (joined.length) ev({ kind: 'client', assign: true, about: joined, href, title: to => solo(joined, to) ? `${byName} joined ${name}` : `${W(to)} added ${P(joined, to)} to ${name}`, sub: () => 'Client team' })
     }
   }
   return evs
