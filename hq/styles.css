@@ -673,8 +673,12 @@ button.tag.chf:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .kl-menu label:hover{background:var(--light)}
 /* Meta ads */
 .ads .ad{display:flex;flex-direction:column;gap:6px;min-width:0}
-.ad .th{aspect-ratio:1;border-radius:12px;background:var(--light);display:grid;place-items:center;overflow:hidden;color:var(--muted);font-size:12px;margin-bottom:4px}
-.ad .th img{width:100%;height:100%;object-fit:cover}
+.ad .th{position:relative;width:100%;aspect-ratio:1;border-radius:12px;background:var(--light);display:grid;place-items:center;overflow:hidden;color:var(--muted);font-size:12px;margin-bottom:4px;padding:0;border:0}
+.ad button.th{cursor:zoom-in}
+.ad .th img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:transform .25s}
+.ad button.th:hover img{transform:scale(1.03)}
+.ad-big{border-radius:12px;background:var(--light);overflow:hidden;display:grid;place-items:center;max-height:62vh}
+.ad-big img{display:block;width:100%;height:auto;max-height:62vh;object-fit:contain}
 .ad b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}
 .ad small{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ad-n{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;border-top:1px solid var(--line);padding-top:8px;margin-top:2px;font:500 14px/1.2 var(--font-body)}
