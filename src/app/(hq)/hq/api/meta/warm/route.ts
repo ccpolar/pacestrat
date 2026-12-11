@@ -45,10 +45,11 @@ async function run(req: Request) {
   let i = 0
   const worker = async () => {
     while (i < todo.length) {
-      if (end - Date.now() < 6000) { out.skipped = todo.length - i; return }
+      if (end - Date.now() < 4000) { out.skipped = todo.length - i; return }
       const x = todo[i++]
       try {
-        const body = await pullMetaAds(docs, x.acc, from, to, Math.min(end, Date.now() + 14000), true)
+        // 7 seconds is enough to start Windsor preparing (it keeps working after we stop waiting) or to collect a ready one.
+        const body = await pullMetaAds(docs, x.acc, from, to, Math.min(end, Date.now() + 7000), true)
         if (body) { await saveAds(payload, x.cid, x.acc, body); out.saved.push(x.cid) } else out.preparing.push(x.cid)
       } catch (e) {
         out.failed.push(x.cid)
@@ -56,7 +57,7 @@ async function run(req: Request) {
       }
     }
   }
-  await Promise.all(Array.from({ length: 6 }, worker))
+  await Promise.all(Array.from({ length: 10 }, worker))
   return json({ ok: true, ms: Date.now() - start, ...out })
 }
 
