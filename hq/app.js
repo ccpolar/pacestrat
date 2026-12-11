@@ -1027,18 +1027,18 @@ CT.ads = (c, id) => {
   const setRows = sets.slice(0, many ? 100 : 10).map((x, i) => `<tr><td class="num" style="color:var(--muted)">${i + 1}</td><td><b>${esc(x.name || x.id)}</b><br><small style="color:var(--muted)">${esc(x.campaign || '')}</small></td><td class="r num">${money(x.s)}</td><td class="r num">${money(x.r)}</td><td class="r num">${x.s ? x.roas.toFixed(2) + 'x' : '–'}</td><td class="r num">${Math.round(x.o).toLocaleString('en-US')}</td><td class="r num">${cpa(x)}</td><td class="r num">${ctr(x)}</td></tr>`).join('');
   AD_SHOWN = ads;
   const card = (x, i) => { const u = safeUrl(x.link), img = /^https:\/\//.test(x.thumb || '') ? x.thumb : '';
-    return `<div class="card ad">${img ? `<button class="th" data-a="adView" data-i="${i}" aria-label="See this creative bigger"><img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer"></button>` : '<div class="th"><span>No preview</span></div>'}<b title="${esc(x.name || '')}">${esc(x.name || x.id)}</b><small>${esc(x.adset || '')}</small>
-    <div class="ad-n"><span><em>ROAS</em>${x.s ? x.roas.toFixed(2) + 'x' : '–'}</span><span><em>Revenue</em>${s$(x.r)}</span><span><em>Spend</em>${s$(x.s)}</span><span><em>Purchases</em>${Math.round(x.o)}</span></div>${u ? `<a class="pill sm" href="${esc(u)}" target="_blank" rel="noopener">Preview ↗</a>` : ''}</div>`; };
+    return `<div class="card crv">${img ? `<button class="th" data-a="adView" data-i="${i}" aria-label="See this creative bigger"><img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer"></button>` : '<div class="th"><span>No preview</span></div>'}<b title="${esc(x.name || '')}">${esc(x.name || x.id)}</b><small>${esc(x.adset || '')}</small>
+    <div class="crv-n"><span><em>ROAS</em>${x.s ? x.roas.toFixed(2) + 'x' : '–'}</span><span><em>Revenue</em>${s$(x.r)}</span><span><em>Spend</em>${s$(x.s)}</span><span><em>Purchases</em>${Math.round(x.o)}</span></div>${u ? `<a class="pill sm" href="${esc(u)}" target="_blank" rel="noopener">Preview ↗</a>` : ''}</div>`; };
   return head + `<p class="gap" style="margin-top:0">${by === 'roas' ? `Ranked by ROAS among those that spent at least ${money(floor)}; the rest follow by revenue. ` : ''}Revenue and purchases are what Meta attributes, using the fields set in Integrations.</p>
   <div class="card tw"><h3>Top ad sets <span>${sets.length}</span></h3><table><thead><tr><th></th><th>Ad set</th><th class="r">Spend</th><th class="r">Revenue</th><th class="r">ROAS</th><th class="r">Purchases</th><th class="r">Cost per purchase</th><th class="r">CTR</th></tr></thead><tbody>${setRows}</tbody></table>${sets.length > 10 ? `<button class="pill sm" style="margin-top:10px" data-a="adAll" data-id="${many ? '' : id}">${many ? 'Show top 10' : 'Show all ' + sets.length}</button>` : ''}</div>
-  ${sec('Top creatives', '', `<span>${ads.length}</span>`, 'sub')}<div class="grid g4 ads">${ads.slice(0, many ? 48 : 12).map(card).join('')}</div>`;
+  ${sec('Top creatives', '', `<span>${ads.length}</span>`, 'sub')}<div class="grid g4 crvs">${ads.slice(0, many ? 48 : 12).map(card).join('')}</div>`;
 };
 let AD_SHOWN = [];
 /* A creative, big: the picture Meta serves for the ad (a video shows its cover frame), its numbers, and a link to the live ad. */
 ACT.adView = el => { const x = AD_SHOWN[+el.dataset.i]; if (!x) return; const u = safeUrl(x.link);
   modal(`<h2><span>${esc(x.name || x.id)}</span><button class="icon" data-a="close" aria-label="Close">×</button></h2><p class="sublead" style="margin:0 0 12px">${esc(x.adset || '')}</p>
-  <div class="ad-big"><img src="${esc(x.thumb)}" alt="" referrerpolicy="no-referrer"></div>
-  <div class="ad-n" style="grid-template-columns:repeat(4,1fr);margin-top:12px"><span><em>ROAS</em>${x.s ? (x.r / x.s).toFixed(2) + 'x' : '–'}</span><span><em>Revenue</em>${s$(x.r)}</span><span><em>Spend</em>${s$(x.s)}</span><span><em>Purchases</em>${Math.round(x.o)}</span></div>
+  <div class="crv-big"><img src="${esc(x.thumb)}" alt="" referrerpolicy="no-referrer"></div>
+  <div class="crv-n" style="grid-template-columns:repeat(4,1fr);margin-top:12px"><span><em>ROAS</em>${x.s ? (x.r / x.s).toFixed(2) + 'x' : '–'}</span><span><em>Revenue</em>${s$(x.r)}</span><span><em>Spend</em>${s$(x.s)}</span><span><em>Purchases</em>${Math.round(x.o)}</span></div>
   <div class="row" style="justify-content:space-between;margin-top:16px"><small style="color:var(--muted)">Videos show their cover frame here; open the ad to play it.</small>${u ? `<a class="btn solid" href="${esc(u)}" target="_blank" rel="noopener">Open the ad on Facebook ↗</a>` : ''}</div>`, 'wide'); };
 ACT.adSort = el => { UI.adSort = el.dataset.k; render(true); };
 ACT.adAll = el => { UI.adAll = el.dataset.id; render(true); };
