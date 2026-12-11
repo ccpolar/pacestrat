@@ -312,7 +312,7 @@ function draw() {
     : ME.known && !isOwner() && !meId() ? claimNotice()
     : ex && !UI.hideNotice && isOwner() ? `<div class="notice"><b>Example workspace.</b><span>Clients, people and performance numbers are placeholders. Edit them into your own, or clear them and start clean.</span><button data-a="clearExamples">Clear examples</button><button data-a="hideNotice">Dismiss</button></div>` : '';
   const body = !UI.loaded ? `<div class="sec"><span class="slash">/////</span><span class="lbl">Pace HQ</span></div><div class="empty"><b>${UI.sync === 'slow' ? 'Still reaching the workspace' : 'Setting the table'}</b>${UI.sync === 'slow' ? 'Saved data can\'t be reached yet. This page keeps trying.' : 'Loading clients, assignments and reports.'}</div>` : (VIEWS[UI.route] || VIEWS.overview)();
-  $('#view').innerHTML = notice + scopeBar() + body; drawScope(); gateControls($('#view')); labelTables($('#view'));
+  $('#view').innerHTML = notice + scopeBar() + body; { const ch = $('#view > .scope-chip'), h = ch && $('#view .sec .lbl'); if (h) h.after(ch); } drawScope(); gateControls($('#view')); labelTables($('#view'));
   const here = UI.route === 'client' ? 'clients' : UI.route;
   $$('.nav a, .tabbar a').forEach(a => a.classList.toggle('on', a.dataset.r === here));
   $('.tabbar [data-a=menu]').classList.toggle('on', !['overview', 'calendar', 'clients', 'kill'].includes(here));
@@ -719,8 +719,9 @@ function drawScope() {
   // Only touch the DOM when something changed, so an open menu stays open through live updates.
   if (box.dataset.h !== html) { box.innerHTML = html; box.dataset.h = html; }
 }
-const scopeBar = () => { const sc = scopeId(); if (!sc || !UI.loaded) return ''; const n = clientList().length;
-  return `<div class="scope-bar">${av(sc, 'sm')}<span>Showing <b>${esc(tname(sc).split(' ')[0])}'s</b> ${n} client${n === 1 ? '' : 's'} and their work only.</span><button class="pill sm" data-a="scope" data-id="">Show everyone</button></div>`; };
+/* Viewing one person: a small chip on the page header line. Tap it to go back to everyone. */
+const scopeBar = () => { const sc = scopeId(); if (!sc || !UI.loaded) return ''; const n = clientList().length, nm = esc(tname(sc).split(' ')[0]);
+  return `<button type="button" class="scope-chip" data-a="scope" data-id="" title="Showing ${nm}'s ${n} client${n === 1 ? '' : 's'} and their work. Tap to show everyone." aria-label="Showing ${nm}'s view. Show everyone">${av(sc, 'sm')}<span>${nm}<span class="sc-v">'s view</span></span><i aria-hidden="true">×</i></button>`; };
 ACT.scope = el => { const id = el.dataset.id || ''; UI.scope = S.team[id] ? id : ''; UI.scOpen = ''; UI.killWho = UI.scope;
   try { localStorage.setItem('pacehq.scope', UI.scope); } catch (e) {}
   render(true); };

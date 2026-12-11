@@ -646,9 +646,12 @@ button.tag.chf:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .sc-menu em,.sc-menu a small{font-style:normal;font-size:11.5px;color:var(--grey);flex:none}
 .sc-menu .mono.sm{background:rgba(237,237,235,.12);color:var(--light)}
 .sc-none{margin:0;padding:8px;font-size:12.5px;color:var(--grey);line-height:1.45}
-.scope-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:14px 0 0;padding:8px 8px 8px 10px;border-radius:999px;background:var(--card);border:1px solid var(--line);font-size:13px}
-.scope-bar>span:not(.av){flex:1 1 220px;color:var(--muted)}.scope-bar b{color:var(--ink);font-weight:500}
-@media (max-width:640px){.scope{margin:0}.scope-bar{border-radius:var(--radius-card)}}
+.scope-chip{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 8px 0 3px;border-radius:999px;background:var(--card);border:1px solid var(--line);font:500 12px/1 var(--font-body);color:var(--ink);white-space:nowrap;cursor:pointer;flex:none}
+.scope-chip .av{width:20px;height:20px;font-size:9px}
+.scope-chip i{font-style:normal;color:var(--muted);font-size:14px;line-height:1;margin-left:1px}
+.scope-chip:hover i{color:var(--ink)}
+#view>.scope-chip{margin:14px 0 0}
+@media (max-width:640px){.scope{margin:0}.sec:has(.scope-chip){flex-wrap:wrap;row-gap:8px}.sec:has(.scope-chip) .cnt>span:last-child{display:none}.scope-chip .sc-v{display:none}}
 .sc-menu .mono.sm{width:22px;height:22px;border-radius:6px;font-size:9.5px}
 
 /* New release available (mostly for the desktop app, left open for days) */
