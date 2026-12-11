@@ -910,7 +910,7 @@ VIEWS.client = () => {
   const lowNote = low ? `<div class="roas-alert" role="alert"><b>ROAS is ${low.roas.toFixed(2)}x, under ${ROAS_FLOOR}x.</b><span>Last 7 days: ${s$(low.pr)} revenue on ${s$(low.s)} spend.</span>${tab !== 'performance' && tabs.performance ? '<button class="pill sm" data-a="tab" data-t="performance">See performance</button>' : ''}</div>` : '';
   return sec('Client hub', '03', `<span class="st ${st[1]}">${st[0]}</span>`) + `<a class="crumb" href="#clients">← All clients</a>${lowNote}
   <div class="head"><div><h1>${esc(c.name)} <span class="dim">${esc(c.industry || '')}</span></h1><div class="row" style="margin-top:12px">${newTag(c)}${chPills(c, id)}<span style="color:var(--muted);font-size:13px">${c.since ? 'Since ' + fD(c.since + '-01', { month: 'short', year: 'numeric' }) : ''}</span>${leadPills(c)}</div></div>
-    <div class="row">${can('perf') && M(id) ? `<button class="pill" data-a="repOpen" data-id="${id}">Report PDF</button>` : ''}<button class="pill" data-a="editclient" data-id="${id}">Edit client</button><button class="btn plus" data-a="newtask" data-client="${id}">New assignment</button></div></div>
+    <div class="row">${can('perf') && M(id) ? `<button class="pill" data-a="repOpen" data-id="${id}">Report PDF</button>` : ''}${can('perf') && c.accounts?.meta ? `<button class="pill" data-a="crRep" data-id="${id}">Top creatives</button>` : ''}<button class="pill" data-a="editclient" data-id="${id}">Edit client</button><button class="btn plus" data-a="newtask" data-client="${id}">New assignment</button></div></div>
   <div class="tabs" role="tablist">${Object.entries(tabs).map(([k, [l, n]]) => `<button role="tab" aria-selected="${k === tab}" class="${k === tab ? 'on' : ''}" data-a="tab" data-t="${k}">${l}${n !== '' ? `<em>${n}</em>` : ''}</button>`).join('')}</div>` + (tab === 'attention' ? CT.attention(c, id, al) : CT[tab](c, id, tasks));
 };
 ACT.tab = el => { UI.tab = el.dataset.t; render(true); };
@@ -1016,13 +1016,12 @@ function metaLoad(id, P, fresh) {
   return st;
 }
 CT.ads = (c, id) => {
-  const P = period('cl'), st = metaLoad(id, P), by = UI.adSort, head = `<div class="row" style="margin-bottom:12px;justify-content:space-between"><span class="row">${rangeBar(P)}</span><span class="row"><span class="seg">${Object.entries(ADSORT).map(([k, l]) => `<button class="${k === by ? 'on' : ''}" data-a="adSort" data-k="${k}">${l}</button>`).join('')}</span><button class="pill sm bare" data-a="adFresh" data-id="${id}">Refresh</button></span></div>`;
+  const P = period('cl'), st = metaLoad(id, P), by = UI.adSort, head = `<div class="row" style="margin-bottom:12px;justify-content:space-between"><span class="row">${rangeBar(P)}</span><span class="row"><span class="seg">${Object.entries(ADSORT).map(([k, l]) => `<button class="${k === by ? 'on' : ''}" data-a="adSort" data-k="${k}">${l}</button>`).join('')}</span><button class="pill sm" data-a="crRep" data-id="${id}">Top 10 report</button><button class="pill sm bare" data-a="adFresh" data-id="${id}">Refresh</button></span></div>`;
   if (st.state === 'loading') return head + `<div class="empty"><b>Pulling Meta ads</b>${st.tries ? `Windsor.ai is still preparing this account’s ad sets and ads (${Math.round((Date.now() - st.t0) / 1000)} seconds so far). Big accounts can take a minute or two; this keeps checking.` : 'Asking Windsor.ai for this client’s ad sets and ads.'}</div>`;
   if (st.state === 'failed') return head + `<div class="empty"><b>Couldn’t load Meta ads</b>${esc(st.err)}</div>`;
   const d = st.data, all = [...d.adsets, ...d.ads], tot = d.adsets.reduce((a, x) => a + x.s, 0);
   if (!all.length) return head + '<div class="empty"><b>No Meta ads ran in this range</b>Pick a longer range, or check the ad account ID in Info.</div>';
-  const floor = Math.max(20, tot * 0.02), roas = x => x.s ? x.r / x.s : 0;
-  const rank = list => { const l = list.map(x => ({ ...x, roas: roas(x) })); return by === 'roas' ? [...l.filter(x => x.s >= floor).sort((a, b) => b.roas - a.roas || b.r - a.r), ...l.filter(x => x.s < floor).sort((a, b) => b.r - a.r)] : l.sort((a, b) => b[by] - a[by]); };
+  const floor = adFloor(tot), rank = list => adRank(list, by, floor);
   const sets = rank(d.adsets), ads = rank(d.ads), many = UI.adAll === id;
   const cpa = x => x.o ? money(x.s / x.o) : '–', ctr = x => x.i ? (x.c / x.i * 100).toFixed(2) + '%' : '–';
   const setRows = sets.slice(0, many ? 100 : 10).map((x, i) => `<tr><td class="num" style="color:var(--muted)">${i + 1}</td><td><b>${esc(x.name || x.id)}</b><br><small style="color:var(--muted)">${esc(x.campaign || '')}</small></td><td class="r num">${money(x.s)}</td><td class="r num">${money(x.r)}</td><td class="r num">${x.s ? x.roas.toFixed(2) + 'x' : '–'}</td><td class="r num">${Math.round(x.o).toLocaleString('en-US')}</td><td class="r num">${cpa(x)}</td><td class="r num">${ctr(x)}</td></tr>`).join('');
@@ -1041,6 +1040,62 @@ ACT.adView = el => { const x = AD_SHOWN[+el.dataset.i]; if (!x) return; const u 
   <div class="crv-big"><img src="${esc(x.thumb)}" alt="" referrerpolicy="no-referrer"></div>
   <div class="crv-n" style="grid-template-columns:repeat(4,1fr);margin-top:12px"><span><em>ROAS</em>${x.s ? (x.r / x.s).toFixed(2) + 'x' : '–'}</span><span><em>Revenue</em>${s$(x.r)}</span><span><em>Spend</em>${s$(x.s)}</span><span><em>Purchases</em>${Math.round(x.o)}</span></div>
   <div class="row" style="justify-content:space-between;margin-top:16px"><small style="color:var(--muted)">Videos show their cover frame here; open the ad to play it.</small>${u ? `<a class="btn solid" href="${esc(u)}" target="_blank" rel="noopener">Open the ad on Facebook ↗</a>` : ''}</div>`, 'wide'); };
+/* Ranking shared by the Meta ads tab and the top creatives PDF: by ROAS among those that spent
+   at least the floor (2% of the range's spend, at least $20), the rest by revenue; or by one number. */
+const adFloor = tot => Math.max(20, tot * 0.02);
+const adRank = (list, by, floor) => { const l = list.map(x => ({ ...x, roas: x.s ? x.r / x.s : 0 })); return by === 'roas' ? [...l.filter(x => x.s >= floor).sort((a, b) => b.roas - a.roas || b.r - a.r), ...l.filter(x => x.s < floor).sort((a, b) => b.r - a.r)] : l.sort((a, b) => b[by] - a[by]); };
+
+/* Top creatives PDF: the client's ten best Meta creatives over the client page's range, with their pictures. */
+const CR = { busy: false };
+ACT.crRep = el => {
+  const id = el.dataset.id, c = S.clients[id]; if (!c) return; const P = period('cl');
+  modal(`<h2><span>Top creatives report</span><button class="icon" data-a="close" aria-label="Close">×</button></h2><p style="color:var(--muted);font-size:13.5px;margin:-4px 0 14px">A PDF in the PACE report style: ${esc(c.name)}'s ten best Meta creatives from ${fD(P.from)} to ${fD(P.to)}, with their pictures and numbers. Change the dates with the range at the top of the client page.</p>
+    <fieldset class="repf"><legend>Rank by</legend>${Object.entries(ADSORT).map(([k, l]) => `<label class="check"><input type="radio" name="cr-by" value="${k}" ${k === UI.adSort ? 'checked' : ''}><span>${esc(l)}</span></label>`).join('')}</fieldset>
+    <div id="cr-st" aria-live="polite" style="margin-top:14px"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:18px"><button class="pill" data-a="close">Close</button><button class="btn solid" id="cr-go" data-a="crGo" data-id="${id}" disabled>Generate PDF</button></div>`);
+  crTick(id);
+};
+function crTick(id) {
+  const box = $('#cr-st'), go = $('#cr-go'); if (!box || CR.busy) return;
+  const st = metaLoad(id, period('cl'));
+  if (st.state === 'loading') { box.innerHTML = `<p class="wmsg">Pulling Meta ads from Windsor.ai${st.tries ? ` (${Math.round((Date.now() - st.t0) / 1000)} seconds so far)` : ''}</p>`; setTimeout(() => crTick(id), 1500); return; }
+  if (st.state === 'failed') { box.innerHTML = `<p class="wmsg bad">${esc(st.err)}</p>`; return; }
+  const n = st.data.ads.length; box.innerHTML = n ? `<p class="wmsg">${n} creative${n === 1 ? '' : 's'} ran in this range.</p>` : '<p class="wmsg bad">No Meta ads ran in this range. Pick a longer range on the client page.</p>';
+  if (go) go.disabled = !n;
+}
+/* A creative's picture as a data URL, through the server (Facebook doesn't let pages read its pictures), at most 640px. */
+async function crImg(u) {
+  if (!/^https:\/\//.test(u || '')) return '';
+  try {
+    const r = await fetch('/hq/api/meta/img?u=' + encodeURIComponent(u), { credentials: 'same-origin' }); if (!r.ok) return '';
+    const bm = await createImageBitmap(await r.blob()), k = Math.min(1, 640 / Math.max(bm.width, bm.height));
+    const cv = document.createElement('canvas'); cv.width = Math.round(bm.width * k); cv.height = Math.round(bm.height * k);
+    cv.getContext('2d').drawImage(bm, 0, 0, cv.width, cv.height); return cv.toDataURL('image/jpeg', 0.88);
+  } catch (e) { return ''; }
+}
+ACT.crGo = async el => {
+  if (CR.busy) return; const id = el.dataset.id, c = S.clients[id], P = period('cl'), st = metaLoad(id, P), out = $('#cr-st');
+  if (!c || st.state !== 'ready') return;
+  const by = (($('input[name="cr-by"]:checked') || {}).value) || 'roas', ads = st.data.ads;
+  const all = ads.reduce((a, x) => ({ s: a.s + x.s, r: a.r + x.r, o: a.o + x.o }), { s: 0, r: 0, o: 0 }), floor = adFloor(st.data.adsets.reduce((a, x) => a + x.s, 0));
+  const top = adRank(ads, by, floor).slice(0, 10); if (!top.length) return;
+  CR.busy = true; el.disabled = true; el.textContent = 'Building';
+  try {
+    let got = 0; out.innerHTML = '<p class="wmsg">Fetching the creatives\u2019 pictures</p>';
+    const imgs = await Promise.all(top.map(x => crImg(x.thumb).then(d => { got++; out.innerHTML = `<p class="wmsg">Fetching pictures, ${got} of ${top.length}</p>`; return d; })));
+    const R = { c, from: P.from, to: P.to, paid: ['meta'], email: [], sample: false, by, floor, all, count: ads.length, ads: top.map((x, i) => ({ ...x, img: imgs[i] })) };
+    const slides = crSlides(R), font = await repFontCss(), jpgs = [];
+    for (let i = 0; i < slides.length; i++) { out.innerHTML = `<p class="wmsg">Drawing slide ${i + 1} of ${slides.length}</p>`; jpgs.push(await repImage(repFrame(R, slides[i], i), font)); }
+    const safe = s => String(s).replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    const name = `${safe(c.name || 'Client')}_Top_${top.length}_Creatives_${safe(rpD(P.from))}-${safe(rpD(P.to))}_${pd(P.to).getFullYear()}.pdf`;
+    const url = URL.createObjectURL(repPdf(jpgs, `${c.name} — top ${top.length} creatives, ${rpD(P.from)} – ${rpD(P.to, 1)}`));
+    const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    const miss = imgs.filter(x => !x).length;
+    out.innerHTML = `<p class="wmsg" role="status">Downloaded <b>${esc(name)}</b>, ${slides.length} slides. <a href="${url}" download="${esc(name)}">Download again</a></p>${miss ? `<p class="wmsg bad">${miss} creative${miss === 1 ? '' : 's'} had no picture Facebook would hand over, so ${miss === 1 ? 'it shows' : 'they show'} "No preview".</p>` : ''}`;
+    setTimeout(() => URL.revokeObjectURL(url), 10 * 60e3);
+  } catch (e) { console.error(e); out.innerHTML = '<p class="wmsg bad">The PDF couldn\'t be built in this browser. Try Chrome or Edge.</p>'; }
+  CR.busy = false; el.disabled = false; el.textContent = 'Generate again';
+};
 ACT.adSort = el => { UI.adSort = el.dataset.k; render(true); };
 ACT.adAll = el => { UI.adAll = el.dataset.id; render(true); };
 ACT.adFresh = el => { metaLoad(el.dataset.id, period('cl'), true); render(true); };

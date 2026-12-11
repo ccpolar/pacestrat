@@ -208,6 +208,29 @@ function repSlides(R) {
   return { slides: out, T };
 }
 
+/* Top creatives report: a cover, the ten's totals, two slides of five creatives with
+   their pictures, and a table of all ten. R.ads is already ranked, each with .img (a data
+   URL, or empty when the picture couldn't be fetched). */
+const RANK_BY = { roas: 'ROAS', r: 'revenue', o: 'purchases', s: 'spend' };
+function crSlides(R) {
+  const out = [], add = (body, red, style = '') => out.push([body, !!red, style]), L = R.ads, cName = esc(R.c.name || 'Client');
+  const T = L.reduce((a, x) => ({ s: a.s + x.s, r: a.r + x.r, o: a.o + x.o }), { s: 0, r: 0, o: 0 }), roas = x => (x.s ? x.r / x.s : 0);
+  const rankNote = R.by === 'roas' ? `Ranked by return on ad spend among creatives that spent at least ${rp$(R.floor)}; below that they follow by revenue.` : `Ranked by ${RANK_BY[R.by] || 'revenue'}.`;
+  add(`<div style="flex:1"></div><p style="font-size:32px;color:${RP.DARK};text-transform:uppercase;letter-spacing:2px">${cName} · Meta · ${rpD(R.from)} – ${rpD(R.to, 1)}</p><h1 style="font-size:200px;font-weight:500;line-height:0.92;letter-spacing:-8px;text-transform:uppercase;color:${RP.DARK}">Top ${L.length}<br/>creatives</h1>`, true, 'gap:40px');
+  const share = R.all.s ? Math.round(T.s / R.all.s * 100) : 0, best = L[0];
+  add(`${rHead('1.0 — The top ' + L.length, `${rp$(T.r)} from ${L.length} creatives`)}${rTiles([[rp$(T.r), 'Revenue', true, R.all.r ? Math.round(T.r / R.all.r * 100) + '% of all Meta revenue' : ''], [rp$(T.s), 'Ad spend', false, share ? share + '% of all Meta spend' : ''], [rpX(roas(T)), 'Return on ad spend', false, R.all.s ? 'all Meta ads: ' + rpX(roas(R.all)) : ''], [rpN(T.o), 'Purchases', false, T.o ? rp$2(T.s / T.o) + ' per purchase' : '']])}${best ? rP(`<b>${esc(best.name || best.id)}</b> led with ${rp$(best.r)} in revenue at ${rpX(roas(best))} on ${rp$(best.s)} spend.`) : ''}${rNote(rankNote + ' Revenue and purchases are what Meta attributes, through Windsor.ai, out of ' + R.count + ' creatives that ran in this range.')}`, false, 'gap:40px');
+  const card = (x, n) => `<div style="display:flex;flex-direction:column;gap:14px;min-width:0">${x.img ? `<img src="${x.img}" style="display:block;width:100%;height:300px;object-fit:cover;border-radius:14px;background:#262626"/>` : `<div style="height:300px;border-radius:14px;background:#262626;display:flex;align-items:center;justify-content:center;font-size:18px;color:${RP.MUTED};text-transform:uppercase;letter-spacing:1px">No preview</div>`}
+    <p style="font-size:18px;color:${RP.RED};letter-spacing:2px">#${n}</p><p style="font-size:24px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:-8px">${esc(x.name || x.id)}</p>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px 16px;border-top:1px solid ${RP.RULE};padding-top:14px">${[[x.s ? rpX(roas(x)) : '—', 'ROAS', 1], [rp$(x.r), 'Revenue'], [rp$(x.s), 'Spend'], [rpN(x.o), 'Purchases']].map(([v, l, red]) => `<div><p style="font-size:34px;font-weight:500;letter-spacing:-1px;line-height:1;color:${red ? RP.RED : RP.LIGHT}">${v}</p><p style="font-size:15px;color:${RP.SOFT};text-transform:uppercase;letter-spacing:1px;margin-top:6px">${l}</p></div>`).join('')}</div></div>`;
+  for (let i = 0; i < L.length; i += 5) {
+    const part = L.slice(i, i + 5);
+    add(`${rHead(`${2 + i / 5}.0 — Creatives ${i + 1}–${i + part.length}`, i ? 'The rest of the ten' : 'The best of the range')}<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:32px">${part.map((x, j) => card(x, i + j + 1)).join('')}</div>`, false, 'gap:40px');
+  }
+  const rows = L.map((x, i) => [[String(i + 1), S_], [esc(x.name || x.id), 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:24px'], [rp$(x.s)], [rp$(x.r)], [x.s ? rpX(roas(x)) : '—', RD_], [rpN(x.o)], [x.o ? rp$2(x.s / x.o) : '—'], [x.i ? (x.c / x.i * 100).toFixed(2) + '%' : '—']]);
+  add(`${rHead(`${2 + Math.ceil(L.length / 5)}.0 — All ten`, 'Side by side')}${rTbl(['#', 'Creative', 'Spend', 'Revenue', 'ROAS', 'Purchases', 'Per purchase', 'CTR'], rows, '50px 3fr 1fr 1fr 0.8fr 0.9fr 1fr 0.8fr', 20)}`, false, 'gap:24px');
+  return out;
+}
+
 /* One slide as the template's .s/.c/.f frame */
 function repFrame(R, [body, red, st], i) {
   const bg = red ? RP.RED : RP.DARK, fg = red ? RP.DARK : RP.LIGHT, rc = red ? '#c7271d' : RP.RULE;
