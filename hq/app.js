@@ -995,25 +995,40 @@ CT.integrations = (c, id) => {
 const MUI = {}; UI.adSort = UI.adSort || 'roas';
 const ADSORT = { roas: 'ROAS', r: 'Revenue', o: 'Purchases', s: 'Spend' };
 /* Meta ads come from Windsor.ai, which can need a minute or two to prepare a big account's ads.
-   The server answers 202 { pending } instead of running past Netlify's time limit; this asks again
-   every few seconds (up to about three minutes) and shows that it's still working. */
+   The server keeps every pull (and pulls each client's last 30 days every 15 minutes ahead of time),
+   so this usually answers at once. A saved pull over two hours old comes back stale: it shows, and a
+   fresh one is fetched quietly behind it (metaBg). A live pull answers 202 { pending } instead of
+   running past Netlify's time limit; this asks again every few seconds, up to about three minutes. */
 function metaLoad(id, P, fresh) {
   const key = [id, P.from, P.to].join('|'), cur = MUI[key];
   if (cur && !fresh && (cur.state === 'loading' || cur.state === 'ready')) return cur;
   const st = MUI[key] = { state: 'loading', tries: 0, t0: Date.now() };
-  const ask = () => fetch(`/hq/api/meta?client=${encodeURIComponent(id)}&from=${P.from}&to=${P.to}${fresh && !st.tries ? '&fresh=1' : ''}`, { credentials: 'same-origin' })
+  const ask = () => fetch(`/hq/api/meta?client=${encodeURIComponent(id)}&from=${P.from}&to=${P.to}${fresh ? '&fresh=1' : ''}`, { credentials: 'same-origin' })
     .then(async r => {
       if (MUI[key] !== st) return;
       if (r.status === 401) { location.href = '/hq/login'; return; }
       const b = await r.json().catch(() => null);
       const again = r.status === 202 || r.status === 504 || r.status === 502 && !b;
       if (again && Date.now() - st.t0 < 180000) { st.tries++; render(true); setTimeout(ask, 2500); return 'wait'; }
+      if (r.ok && b && b.stale) { const rd = MUI[key] = { state: 'ready', data: b }; metaBg(key, id, P, rd); return; }
       MUI[key] = r.ok && b ? { state: 'ready', data: b } : { state: 'failed', err: again ? 'Windsor.ai is taking longer than usual to prepare this account’s ads. Press Refresh in a minute.' : (b && b.message) || 'Couldn’t load Meta ads.' };
     })
     .catch(() => { if (MUI[key] === st) MUI[key] = { state: 'failed', err: 'Couldn’t reach the server.' }; })
     .then(w => { if (w !== 'wait' && UI.route === 'client' && UI.client === id && UI.tab === 'ads') render(true); });
   ask();
   return st;
+}
+function metaBg(key, id, P, cur) {
+  const t0 = Date.now(); cur.bg = true;
+  const show = () => { if (UI.route === 'client' && UI.client === id && UI.tab === 'ads') render(true); };
+  const ask = () => fetch(`/hq/api/meta?client=${encodeURIComponent(id)}&from=${P.from}&to=${P.to}&fresh=1`, { credentials: 'same-origin' })
+    .then(async r => {
+      if (MUI[key] !== cur) return; const b = await r.json().catch(() => null);
+      if ((r.status === 202 || r.status === 504 || r.status === 502 && !b) && Date.now() - t0 < 180000) { setTimeout(ask, 3000); return; }
+      cur.bg = false; if (r.ok && b && b.ok) cur.data = b; show();
+    })
+    .catch(() => { cur.bg = false; show(); });
+  ask();
 }
 CT.ads = (c, id) => {
   const P = period('cl'), st = metaLoad(id, P), by = UI.adSort, head = `<div class="row" style="margin-bottom:12px;justify-content:space-between"><span class="row">${rangeBar(P)}</span><span class="row"><span class="seg">${Object.entries(ADSORT).map(([k, l]) => `<button class="${k === by ? 'on' : ''}" data-a="adSort" data-k="${k}">${l}</button>`).join('')}</span><button class="pill sm" data-a="crRep" data-id="${id}">Top 10 report</button><button class="pill sm bare" data-a="adFresh" data-id="${id}">Refresh</button></span></div>`;
@@ -1029,7 +1044,7 @@ CT.ads = (c, id) => {
   const card = (x, i) => { const u = safeUrl(x.link), img = /^https:\/\//.test(x.thumb || '') ? x.thumb : '';
     return `<div class="card crv">${img ? `<button class="th" data-a="adView" data-i="${i}" aria-label="See this creative bigger"><img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer"></button>` : '<div class="th"><span>No preview</span></div>'}<b title="${esc(x.name || '')}">${esc(x.name || x.id)}</b><small>${esc(x.adset || '')}</small>
     <div class="crv-n"><span><em>ROAS</em>${x.s ? x.roas.toFixed(2) + 'x' : '–'}</span><span><em>Revenue</em>${s$(x.r)}</span><span><em>Spend</em>${s$(x.s)}</span><span><em>Purchases</em>${Math.round(x.o)}</span></div>${u ? `<a class="pill sm" href="${esc(u)}" target="_blank" rel="noopener">Preview ↗</a>` : ''}</div>`; };
-  return head + `<p class="gap" style="margin-top:0">${by === 'roas' ? `Ranked by ROAS among those that spent at least ${money(floor)}; the rest follow by revenue. ` : ''}Revenue and purchases are what Meta attributes, using the fields set in Integrations.</p>
+  return head + `<p class="gap" style="margin-top:0">${by === 'roas' ? `Ranked by ROAS among those that spent at least ${money(floor)}; the rest follow by revenue. ` : ''}Revenue and purchases are what Meta attributes, using the fields set in Integrations. Updated ${ago(d.at)}${st.bg ? ', getting the latest now' : ''}.</p>
   <div class="card tw"><h3>Top ad sets <span>${sets.length}</span></h3><table><thead><tr><th></th><th>Ad set</th><th class="r">Spend</th><th class="r">Revenue</th><th class="r">ROAS</th><th class="r">Purchases</th><th class="r">Cost per purchase</th><th class="r">CTR</th></tr></thead><tbody>${setRows}</tbody></table>${sets.length > 10 ? `<button class="pill sm" style="margin-top:10px" data-a="adAll" data-id="${many ? '' : id}">${many ? 'Show top 10' : 'Show all ' + sets.length}</button>` : ''}</div>
   ${sec('Top creatives', '', `<span>${ads.length}</span>`, 'sub')}<div class="grid g4 crvs">${ads.slice(0, many ? 48 : 12).map(card).join('')}</div>`;
 };
