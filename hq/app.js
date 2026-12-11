@@ -315,7 +315,7 @@ function draw() {
   $('#view').innerHTML = notice + scopeBar() + body; drawScope(); gateControls($('#view')); labelTables($('#view'));
   const here = UI.route === 'client' ? 'clients' : UI.route;
   $$('.nav a, .tabbar a').forEach(a => a.classList.toggle('on', a.dataset.r === here));
-  $('.tabbar [data-a=menu]').classList.toggle('on', !['overview', 'calendar', 'clients', 'board'].includes(here));
+  $('.tabbar [data-a=menu]').classList.toggle('on', !['overview', 'calendar', 'clients', 'kill'].includes(here));
   const open = taskList().filter(t => t.status !== 'done').length, nc = clientList().length;
   const nreq = isOwner() ? Object.values(S.claims).filter(c => S.team[c.member] && !S.team[c.member].uid).length : 0; $('#n-settings').textContent = nreq || '';
   $('#n-more').hidden = !nreq; $('#n-more').textContent = nreq || '';
