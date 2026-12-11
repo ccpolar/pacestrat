@@ -993,19 +993,30 @@ CT.integrations = (c, id) => {
 /* Meta ads: best ad sets and creatives over the client range, through Windsor.ai. */
 const MUI = {}; UI.adSort = UI.adSort || 'roas';
 const ADSORT = { roas: 'ROAS', r: 'Revenue', o: 'Purchases', s: 'Spend' };
+/* Meta ads come from Windsor.ai, which can need a minute or two to prepare a big account's ads.
+   The server answers 202 { pending } instead of running past Netlify's time limit; this asks again
+   every few seconds (up to about three minutes) and shows that it's still working. */
 function metaLoad(id, P, fresh) {
   const key = [id, P.from, P.to].join('|'), cur = MUI[key];
   if (cur && !fresh && (cur.state === 'loading' || cur.state === 'ready')) return cur;
-  MUI[key] = { state: 'loading' };
-  fetch(`/hq/api/meta?client=${encodeURIComponent(id)}&from=${P.from}&to=${P.to}${fresh ? '&fresh=1' : ''}`, { credentials: 'same-origin' })
-    .then(async r => { const b = await r.json().catch(() => ({})); if (r.status === 401) location.href = '/hq/login'; MUI[key] = r.ok ? { state: 'ready', data: b } : { state: 'failed', err: b.message || 'Couldn’t load Meta ads.' }; })
-    .catch(() => { MUI[key] = { state: 'failed', err: 'Couldn’t reach the server.' }; })
-    .finally(() => { if (UI.route === 'client' && UI.client === id && UI.tab === 'ads') render(true); });
-  return MUI[key];
+  const st = MUI[key] = { state: 'loading', tries: 0, t0: Date.now() };
+  const ask = () => fetch(`/hq/api/meta?client=${encodeURIComponent(id)}&from=${P.from}&to=${P.to}${fresh && !st.tries ? '&fresh=1' : ''}`, { credentials: 'same-origin' })
+    .then(async r => {
+      if (MUI[key] !== st) return;
+      if (r.status === 401) { location.href = '/hq/login'; return; }
+      const b = await r.json().catch(() => null);
+      const again = r.status === 202 || r.status === 504 || r.status === 502 && !b;
+      if (again && Date.now() - st.t0 < 180000) { st.tries++; render(true); setTimeout(ask, 2500); return 'wait'; }
+      MUI[key] = r.ok && b ? { state: 'ready', data: b } : { state: 'failed', err: again ? 'Windsor.ai is taking longer than usual to prepare this account’s ads. Press Refresh in a minute.' : (b && b.message) || 'Couldn’t load Meta ads.' };
+    })
+    .catch(() => { if (MUI[key] === st) MUI[key] = { state: 'failed', err: 'Couldn’t reach the server.' }; })
+    .then(w => { if (w !== 'wait' && UI.route === 'client' && UI.client === id && UI.tab === 'ads') render(true); });
+  ask();
+  return st;
 }
 CT.ads = (c, id) => {
   const P = period('cl'), st = metaLoad(id, P), by = UI.adSort, head = `<div class="row" style="margin-bottom:12px;justify-content:space-between"><span class="row">${rangeBar(P)}</span><span class="row"><span class="seg">${Object.entries(ADSORT).map(([k, l]) => `<button class="${k === by ? 'on' : ''}" data-a="adSort" data-k="${k}">${l}</button>`).join('')}</span><button class="pill sm bare" data-a="adFresh" data-id="${id}">Refresh</button></span></div>`;
-  if (st.state === 'loading') return head + '<div class="empty"><b>Pulling Meta ads</b>Asking Windsor.ai for this client’s ad sets and ads. Big accounts take up to half a minute.</div>';
+  if (st.state === 'loading') return head + `<div class="empty"><b>Pulling Meta ads</b>${st.tries ? `Windsor.ai is still preparing this account’s ad sets and ads (${Math.round((Date.now() - st.t0) / 1000)} seconds so far). Big accounts can take a minute or two; this keeps checking.` : 'Asking Windsor.ai for this client’s ad sets and ads.'}</div>`;
   if (st.state === 'failed') return head + `<div class="empty"><b>Couldn’t load Meta ads</b>${esc(st.err)}</div>`;
   const d = st.data, all = [...d.adsets, ...d.ads], tot = d.adsets.reduce((a, x) => a + x.s, 0);
   if (!all.length) return head + '<div class="empty"><b>No Meta ads ran in this range</b>Pick a longer range, or check the ad account ID in Info.</div>';
