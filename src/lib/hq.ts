@@ -176,13 +176,14 @@ export async function writeDoc(payload: Payload, docs: Docs, path: string, data:
 }
 
 /** A cheap fingerprint of what the reader can see, so polls can answer "nothing changed". */
-export function revOf(docs: Docs, visible: Record<string, Json>) {
-  let latest = ''
-  for (const path of Object.keys(visible)) {
-    const t = docs.get(path)!.updatedAt
-    if (t > latest) latest = t
-  }
-  return `${Object.keys(visible).length}.${latest}`
+/** The workspace's version for this account, without loading it: how many workspace documents
+    there are and when the latest changed (any add, edit or delete moves one of them), plus who is
+    asking and when their account last changed. The app checks it every few seconds; only when it
+    moves is the whole workspace loaded again. */
+export async function quickRev(payload: Payload, user: HqUser) {
+  const r = await payload.find({ collection: 'hq-docs', where: { col: { in: [...HQ_COLS] } }, sort: '-updatedAt', limit: 1, depth: 0, overrideAccess: true, select: { updatedAt: true } })
+  const latest = (r.docs[0] as { updatedAt?: string } | undefined)?.updatedAt || ''
+  return `${r.totalDocs}.${latest}.${user.id}.${(user as { updatedAt?: string }).updatedAt || ''}`
 }
 
 export const json = (body: unknown, status = 200) =>

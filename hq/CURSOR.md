@@ -219,3 +219,9 @@ Hooks: the db route PUT and DELETE, and `save()` in `hq-mcp.ts`, call `notifyCha
 ## Copy rules
 
 No em dashes, en dashes or spaced hyphens as separators in anything a user reads. "Page owner" is fine and means an Admin account.
+
+## Load speed
+
+* App files are cached per release, never across one. The `/hq` page writes `?v=<hqVersion()>` onto `styles.css`, `platform.js`, `deck.js` and `app.js`; `[file]/route.ts` answers a matching `v` with `private, max-age=31536000, immutable`, anything else with `no-cache`. A deploy changes the fingerprint, so the page asks for new URLs and nobody runs old code; the service worker still caches nothing. If you add a file to the app, add it to `hqVersion()` and to the page's rewrite, or it won't update after a deploy.
+* The workspace starts loading in `<head>` (`window.PACE_DB0`, injected by the `/hq` route) while the files load; `platform.js` uses it for the first load.
+* The 5-second change check (`GET /hq/api/db?rev=`) uses `quickRev`: the count of workspace docs, the latest `updatedAt`, and the account's id and `updatedAt`. Any add, edit or delete moves it. Only then is the workspace loaded and filtered. Never write hq-docs rows without Payload (it keeps `updatedAt`), or open windows won't see the change.

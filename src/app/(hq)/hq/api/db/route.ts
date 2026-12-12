@@ -1,6 +1,6 @@
 import { headers } from 'next/headers'
 
-import { canWrite, hqSession, isOwner, json, loadDocs, parsePath, readable, revOf, seatOf, writeDoc } from '@/lib/hq'
+import { canWrite, hqSession, isOwner, json, loadDocs, parsePath, quickRev, readable, seatOf, writeDoc } from '@/lib/hq'
 import { notifyChange } from '@/lib/hq-notify'
 import { syncSoon } from '@/lib/hq-gcal'
 
@@ -13,11 +13,11 @@ const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 export async function GET(req: Request) {
   const { payload, user } = await hqSession(await headers())
   if (!user) return json({ code: 'unauthenticated' }, 401)
-  const docs = await loadDocs(payload)
-  const visible = readable(user, docs)
-  const rev = revOf(docs, visible)
+  // Checked first, cheaply: most checks find nothing new and never load the workspace.
+  // Taken before the load, so a write landing in between only means one extra load next time.
+  const rev = await quickRev(payload, user)
   if (new URL(req.url).searchParams.get('rev') === rev) return json({ rev, same: true })
-  return json({ rev, docs: visible })
+  return json({ rev, docs: readable(user, await loadDocs(payload)) })
 }
 
 /** Write one document: { path: "clients/abc", data: {...} }. */

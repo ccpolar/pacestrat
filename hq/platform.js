@@ -59,7 +59,9 @@
     clearTimeout(timer);
     const seq = writeSeq;
     try {
-      const r = await api('/hq/api/db?rev=' + encodeURIComponent(rev));
+      // First load: the page already asked for the workspace while the app's files were loading.
+      const early = !docs && window.PACE_DB0; window.PACE_DB0 = null;
+      const r = (early && await early) || await api('/hq/api/db?rev=' + encodeURIComponent(rev));
       failed = null;
       // A write went out while this was in flight: its answer may predate it. Ask again.
       if (writing || seq !== writeSeq) return schedule(800);
