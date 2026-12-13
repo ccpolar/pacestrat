@@ -1,7 +1,7 @@
 import type { CollectionConfig } from 'payload'
 
 import { imageSlot, validHref } from '../fields'
-import { adminOnly, isAdminUser, isHqUser } from '../lib/access'
+import { adminOnly, isAdminUser, isClientUser, isHqUser } from '../lib/access'
 import { adminOrigin, breakpoints, revalidateDelete, revalidateDoc } from '../lib/payload-shared'
 
 // Site content is edited by admin accounts only. Team accounts (Pace HQ only)
@@ -123,7 +123,7 @@ export const Users: CollectionConfig = {
     group: 'Settings',
     useAsTitle: 'name',
     defaultColumns: ['name', 'email', 'accountType', 'role'],
-    description: 'Logins for /admin and Pace HQ (/hq). Team accounts get Pace HQ only.',
+    description: 'Logins for /admin, Pace HQ (/hq) and the client portal (/portal). Team accounts get Pace HQ only; client accounts get their own client portal only.',
   },
   // Team accounts can see and update their own account (name, password) and
   // nothing else. Only admins reach /admin, create or remove logins.
@@ -147,6 +147,7 @@ export const Users: CollectionConfig = {
       options: [
         { label: 'Admin: edits the site and owns Pace HQ', value: 'admin' },
         { label: 'Team: Pace HQ only', value: 'team' },
+        { label: 'Client: their own client portal only (made in Pace HQ)', value: 'client' },
       ],
       access: { create: adminOnly, update: adminOnly },
       admin: { position: 'sidebar' },
@@ -175,6 +176,16 @@ export const HqDocs: CollectionConfig = {
   ],
 }
 
+/** The uploads on the Assets list of the client a portal login is linked to (portal/<user id>, see src/lib/hq-portal.ts). */
+async function portalFileWhere(payload: import('payload').Payload, uid: number | string) {
+  const one = async (path: string) => ((await payload.find({ collection: 'hq-docs', where: { path: { equals: path } }, limit: 1, depth: 0, overrideAccess: true })).docs[0] as { data?: Record<string, unknown> } | undefined)?.data
+  const cid = (await one('portal/' + String(uid)))?.cid
+  if (typeof cid !== 'string' || !cid) return false
+  const assets = (await one('clients/' + cid))?.assets
+  const ids = (Array.isArray(assets) ? assets : []).map(a => (a && typeof a === 'object' ? String((a as { assetId?: unknown }).assetId ?? '') : '')).filter(x => /^\d+$|^[\w-]{1,64}$/.test(x))
+  return ids.length ? { id: { in: ids } } : false
+}
+
 /* Files uploaded inside Pace HQ: profile photos and client assets. Private:
    only signed-in accounts can open them, unlike site Media. */
 export const HqFiles: CollectionConfig = {
@@ -182,7 +193,8 @@ export const HqFiles: CollectionConfig = {
   labels: { singular: 'HQ file', plural: 'HQ files' },
   admin: { group: 'Pace HQ', description: 'Photos and client assets uploaded in Pace HQ. Only signed-in accounts can open them.' },
   access: {
-    read: ({ req }) => isHqUser(req.user as never),
+    // A client portal login may open only the files on its own client's Assets list.
+    read: async ({ req }) => (isHqUser(req.user as never) ? true : isClientUser(req.user as never) ? portalFileWhere(req.payload, (req.user as { id: number | string }).id) : false),
     create: ({ req }) => isHqUser(req.user as never),
     update: adminOnly,
     delete: ({ req }) => isHqUser(req.user as never),

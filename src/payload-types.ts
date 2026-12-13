@@ -252,7 +252,7 @@ export interface Media {
   };
 }
 /**
- * Logins for /admin and Pace HQ (/hq). Team accounts get Pace HQ only.
+ * Logins for /admin, Pace HQ (/hq) and the client portal (/portal). Team accounts get Pace HQ only; client accounts get their own client portal only.
  *
  * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "users".
@@ -260,7 +260,7 @@ export interface Media {
 export interface User {
   id: number;
   name: string;
-  accountType: 'admin' | 'team';
+  accountType: 'admin' | 'team' | 'client';
   /**
    * Shown under your name in the sidebar.
    */

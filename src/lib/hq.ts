@@ -6,7 +6,7 @@ import { getPayload, type Payload } from 'payload'
 
 import { isAdminUser, isHqUser } from './access'
 
-export const HQ_COLS = ['team', 'roles', 'claims', 'people', 'clients', 'tasks', 'reports', 'integrations', 'metrics', 'kill', 'inbox'] as const
+export const HQ_COLS = ['team', 'roles', 'claims', 'people', 'clients', 'tasks', 'reports', 'integrations', 'metrics', 'kill', 'inbox', 'ctodo'] as const
 export type HqCol = (typeof HQ_COLS)[number]
 type Json = Record<string, unknown>
 export type HqUser = { id: number | string; email: string; name?: string | null; accountType?: string | null; collection?: string }
@@ -155,6 +155,9 @@ export function canWrite(user: HqUser, docs: Docs, path: string, after: Json | n
     case 'kill':
       // The Kill List: any teammate with a seat adds and deletes items; checking off is limited above.
       return true
+    case 'ctodo':
+      // Client to-dos (the client checks them off in their portal, /portal/api/todo): whoever edits clients.
+      return can('clients')
     case 'reports':
       return can('reports')
     case 'integrations':

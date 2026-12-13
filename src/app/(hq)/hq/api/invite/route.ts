@@ -20,7 +20,7 @@ export async function GET(req: Request) {
   const email = (new URL(req.url).searchParams.get('email') || '').trim().toLowerCase()
   if (!EMAIL.test(email)) return json({ exists: false, mail: mailReady() })
   const u = await find(payload, email)
-  return json({ exists: !!u, admin: !!u && u.accountType !== 'team', mail: mailReady() })
+  return json({ exists: !!u, admin: !!u && u.accountType !== 'team' && u.accountType !== 'client', client: u?.accountType === 'client', mail: mailReady() })
 }
 
 /**
@@ -40,6 +40,7 @@ export async function POST(req: Request) {
   if (!EMAIL.test(email)) return json({ code: 'invalid_argument', message: 'Bad email' }, 400)
 
   const existing = await find(payload, email)
+  if (existing?.accountType === 'client') return json({ code: 'client', message: 'That email is a client portal login. Use another email for the teammate.' }, 409)
   if (existing && existing.accountType !== 'team') return json({ code: 'admin', message: 'That email is an admin login. Change it in /admin.' }, 409)
   if (!existing) {
     // A long random password nobody knows; they choose their own from the link.

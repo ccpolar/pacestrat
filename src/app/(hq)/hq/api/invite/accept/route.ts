@@ -3,6 +3,7 @@ import config from '@payload-config'
 
 import { json } from '@/lib/hq'
 import { dropInvite, readInvite } from '@/lib/hq-mail'
+import { readLink, setLink } from '@/lib/hq-portal'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,7 +15,7 @@ export async function GET(req: Request) {
   const payload = await getPayload({ config })
   const inv = await readInvite(payload, new URL(req.url).searchParams.get('t'))
   if (!inv) return json({ code: 'expired', message: 'This link has expired or was already used.' }, 410)
-  return json({ ok: true, email: inv.email, name: inv.name })
+  return json({ ok: true, email: inv.email, name: inv.name, kind: inv.kind === 'portal' ? 'portal' : 'team' })
 }
 
 /** { t, password } sets their password and ends the link. The page then signs in with it. */
@@ -27,9 +28,13 @@ export async function POST(req: Request) {
   if (!inv) return json({ code: 'expired', message: 'This link has expired or was already used.' }, 410)
   const r = await payload.find({ collection: 'users', where: { email: { equals: inv.email } }, limit: 1, depth: 0, overrideAccess: true })
   const u = r.docs[0] as unknown as { id: number | string; accountType?: string | null } | undefined
-  // Only Team logins are made by invites; an admin login is never changed from here.
-  if (!u || u.accountType !== 'team') { await dropInvite(payload, inv.id); return json({ code: 'expired', message: 'This link no longer works. Ask for a new one.' }, 410) }
+  // Invites make Team logins, and client portal logins (kind 'portal'); each link only ever sets a password
+  // for its own kind of login, and an admin login is never changed from here.
+  const portal = inv.kind === 'portal'
+  const link = portal && u?.accountType === 'client' ? await readLink(payload, u.id) : null
+  if (!u || (portal ? !link : u.accountType !== 'team')) { await dropInvite(payload, inv.id); return json({ code: 'expired', message: 'This link no longer works. Ask for a new one.' }, 410) }
   await payload.update({ collection: 'users', id: u.id, data: { password, loginAttempts: 0, lockUntil: null } as never, overrideAccess: true })
   await dropInvite(payload, inv.id)
-  return json({ ok: true, email: inv.email })
+  if (link && !link.data.joined) await setLink(payload, u.id, { ...link.data, joined: new Date().toISOString() })
+  return json({ ok: true, email: inv.email, kind: portal ? 'portal' : 'team' })
 }

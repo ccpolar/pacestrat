@@ -38,12 +38,15 @@ const REQUIRED = [
   { table: 'users', column: 'account_type', migration: '20261202_014319_hq' },
   { table: 'hq_docs', column: 'path', migration: '20261202_014319_hq' },
   { table: 'hq_files', column: 'filename', migration: '20261202_014319_hq' },
+  { enum: 'enum_users_account_type', value: 'client', migration: '20261212_120000_client_portal' },
 ]
 const missing = async c =>
   (
     await Promise.all(
       REQUIRED.map(async r => {
-        const q = await c.query(`select 1 from information_schema.columns where table_name = $1 and column_name = $2`, [r.table, r.column])
+        const q = r.enum
+          ? await c.query(`select 1 from pg_enum e join pg_type t on t.oid = e.enumtypid where t.typname = $1 and e.enumlabel = $2`, [r.enum, r.value])
+          : await c.query(`select 1 from information_schema.columns where table_name = $1 and column_name = $2`, [r.table, r.column])
         return q.rows.length ? null : r
       }),
     )
@@ -75,7 +78,7 @@ const expected = readdirSync(new URL('../src/migrations/', import.meta.url))
 const recorded = new Set((await check.query(`select name from payload_migrations where batch > 0`)).rows.map(r => r.name))
 for (const name of expected) if (!recorded.has(name)) problems.push(`migration ${name} is not recorded as applied`)
 
-for (const r of await missing(check)) problems.push(`column ${r.table}.${r.column} is missing`)
+for (const r of await missing(check)) problems.push(r.enum ? `value ${r.value} of ${r.enum} is missing` : `column ${r.table}.${r.column} is missing`)
 await check.end()
 
 if (problems.length) {

@@ -1,5 +1,6 @@
 import { headers } from 'next/headers'
 
+import { isClientUser } from '@/lib/access'
 import { hqSession, isOwner } from '@/lib/hq'
 import { hqFile, hqVersion, PRIVATE } from '@/lib/hq-files'
 
@@ -7,7 +8,10 @@ export const dynamic = 'force-dynamic'
 
 /** Pace HQ. Signed in: the app shell, with who you are written in. Otherwise: the login page. */
 export async function GET() {
-  const { user } = await hqSession(await headers())
+  const h = await headers()
+  const { payload, user } = await hqSession(h)
+  // A client portal login signing in here goes to its portal.
+  if (!user && isClientUser((await payload.auth({ headers: h })).user as never)) return new Response(null, { status: 302, headers: { Location: '/portal', ...PRIVATE } })
   // Relative, so it stays on whichever host they came in on (the login cookie is per host).
   if (!user) return new Response(null, { status: 302, headers: { Location: '/hq/login', ...PRIVATE } })
 

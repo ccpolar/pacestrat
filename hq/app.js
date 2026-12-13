@@ -2,7 +2,7 @@
 'use strict';
 /* ── Basics ─────────────────────────────────────────────────────────── */
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const COLS = ['team', 'roles', 'claims', 'people', 'clients', 'tasks', 'reports', 'integrations', 'metrics', 'kill', 'inbox'];
+const COLS = ['team', 'roles', 'claims', 'people', 'clients', 'tasks', 'reports', 'integrations', 'metrics', 'kill', 'inbox', 'ctodo'];
 const S = Object.fromEntries(COLS.map(c => [c, {}]));
 const UI = { route: 'overview', client: null, tab: 'performance', loaded: false, sync: 'connecting', hideNotice: false,
   cal: { mode: 'month', cursor: null, who: '', client: '', type: '' }, board: { who: '', client: '' }, openInt: {}, ai: { msgs: [], busy: false } };
@@ -28,6 +28,7 @@ const PERMS = [
   ['reports', 'Manage reports', 'Create, edit and pause client reports'],
   ['integrations', 'Integrations', 'Work the integration checklists'],
   ['ai', 'Ask Claude', 'Use Ask Claude and Claude drafted summaries'],
+  ['portal', 'Client logins', 'Invite clients to their portal and remove their logins'],
 ];
 const ME = { known: false, owner: false, uid: null, email: null };
 let userCap = null; const PROF = {}, profPending = new Set();
@@ -327,6 +328,7 @@ function draw() {
   const cb = $('#claudeBtn'); if (cb) cb.hidden = !can('ai') || (!isOwner() && !meId());
   maybeWelcome();
   $$('.nav a[data-r=reports]').forEach(a => { a.hidden = !can('perf'); });
+  $$('.nav a[data-r=logins]').forEach(a => { a.hidden = !can('portal'); });
   drawPages(here); appChrome(here); drawBell();
   const mid = meId(), r = mid && roleOf(mid);
   $('#who').dataset.a = meId() ? 'profile' : ''; $('#who').classList.toggle('link', !!meId());
@@ -442,6 +444,7 @@ ACT.clearExamples = () => isOwner() && confirmBox('Clear the example workspace?'
 const NEED = { newtask: 'tasks', newclient: 'clients', oldclient: 'clients', editclient: 'clients', delClient: 'removeClients', newasset: 'assets', newcontact: 'clients', newlink: 'clients',
   delItem: el => el.dataset.k === 'assets' ? 'assets' : 'clients', newreport: 'reports', editreport: 'reports', delReport: 'reports', report: 'perf', aiSummary: 'ai', ask: 'ai',
   newmember: 'owner', editmember: 'owner', delMember: 'owner', newrole: 'owner', editrole: 'owner', delRole: 'owner', approveClaim: 'owner', declineClaim: 'owner', clearExamples: 'owner',
+  ctNew: 'clients', ctEdit: 'clients', ctDel: 'clients', ctDone: 'clients', ctodo: 'clients', plNew: 'portal', plResend: 'portal', plDel: 'portal', plogin: 'portal',
   brief: 'clients', cnote: 'clients', acct: 'clients', onb: 'clients', intStep: 'integrations', wLoad: 'integrations', wSync: 'integrations', wMap: 'integrations', wField: 'integrations', intNote: 'integrations', intStatus: 'integrations', repOn: 'reports', repSend: 'reports', repMail: 'reports', repClient: 'reports', repCad: 'reports', killWho: 'seat', adSort: 'perf', adAll: 'perf', adFresh: 'perf', kill: 'seat', killDone: 'seat', killDel: 'seat', killClear: 'seat', install: '', reloadApp: '', rolePerm: 'owner', setRole: 'owner', inviteInfo: 'owner', makeLogin: 'owner',
   client: 'clients', asset: 'assets', contact: 'clients', link: 'clients', member: 'owner', role: 'owner' };
 const allowed = (key, el) => { let n = NEED[key]; if (typeof n === 'function') n = n(el); return !n || (n === 'owner' ? isOwner() : n === 'seat' ? isOwner() || !!meId() : can(n)); };
@@ -905,12 +908,12 @@ VIEWS.client = () => {
   if (!c) return sec('Clients', '03') + `<div class="empty"><b>That client isn't here</b>It may have been removed. <a href="#clients">Back to all clients</a></div>`;
   const st = CSTAT[c.status] || CSTAT.active, tasks = taskList().filter(x => x.client === id), openT = tasks.filter(x => x.status !== 'done');
   const al = clientAlerts({ ...c, id }, true).filter(a => ALERT_GATE()[a.tag] !== false);
-  const tabs = { ...(can('perf') ? { performance: ['Performance', ''] } : {}), ...(can('perf') && String((c.accounts || {}).meta || '').trim() ? { ads: ['Meta ads', ''] } : {}), attention: ['Needs attention', al.length || ''], assets: ['Assets', arr(c.assets).length], info: ['Info', ''], links: ['Links', arr(c.links).length], integrations: ['Integrations', ''], work: ['Work', openT.length] };
+  const tabs = { ...(can('perf') ? { performance: ['Performance', ''] } : {}), ...(can('perf') && String((c.accounts || {}).meta || '').trim() ? { ads: ['Meta ads', ''] } : {}), attention: ['Needs attention', al.length || ''], assets: ['Assets', arr(c.assets).length], info: ['Info', ''], links: ['Links', arr(c.links).length], portal: ['Client portal', ctodos(id).filter(t => !t.done).length || ''], integrations: ['Integrations', ''], work: ['Work', openT.length] };
   const tab = tabs[UI.tab] ? UI.tab : Object.keys(tabs)[0], low = lowRoas(id);
   const lowNote = low ? `<div class="roas-alert" role="alert"><b>ROAS is ${low.roas.toFixed(2)}x, under ${ROAS_FLOOR}x.</b><span>Last 7 days: ${s$(low.pr)} revenue on ${s$(low.s)} spend.</span>${tab !== 'performance' && tabs.performance ? '<button class="pill sm" data-a="tab" data-t="performance">See performance</button>' : ''}</div>` : '';
   return sec('Client hub', '03', `<span class="st ${st[1]}">${st[0]}</span>`) + `<a class="crumb" href="#clients">← All clients</a>${lowNote}
   <div class="head"><div><h1>${esc(c.name)} <span class="dim">${esc(c.industry || '')}</span></h1><div class="row" style="margin-top:12px">${newTag(c)}${chPills(c, id)}<span style="color:var(--muted);font-size:13px">${c.since ? 'Since ' + fD(c.since + '-01', { month: 'short', year: 'numeric' }) : ''}</span>${leadPills(c)}</div></div>
-    <div class="row">${can('perf') && M(id) ? `<button class="pill" data-a="repOpen" data-id="${id}">Report PDF</button>` : ''}${can('perf') && c.accounts?.meta ? `<button class="pill" data-a="crRep" data-id="${id}">Top creatives</button>` : ''}<button class="pill" data-a="editclient" data-id="${id}">Edit client</button><button class="btn plus" data-a="newtask" data-client="${id}">New assignment</button></div></div>
+    <div class="row">${can('perf') && M(id) ? `<button class="pill" data-a="repOpen" data-id="${id}">Report PDF</button>` : ''}${can('perf') && c.accounts?.meta ? `<button class="pill" data-a="crRep" data-id="${id}">Top creatives</button>` : ''}${can('perf') ? `<a class="pill" href="/portal?as=${encodeURIComponent(id)}" target="_blank" rel="noopener" title="What ${esc(c.name)} sees in their client portal">Client view ↗</a>` : ''}<button class="pill" data-a="editclient" data-id="${id}">Edit client</button><button class="btn plus" data-a="newtask" data-client="${id}">New assignment</button></div></div>
   <div class="tabs" role="tablist">${Object.entries(tabs).map(([k, [l, n]]) => `<button role="tab" aria-selected="${k === tab}" class="${k === tab ? 'on' : ''}" data-a="tab" data-t="${k}">${l}${n !== '' ? `<em>${n}</em>` : ''}</button>`).join('')}</div>` + (tab === 'attention' ? CT.attention(c, id, al) : CT[tab](c, id, tasks));
 };
 ACT.tab = el => { UI.tab = el.dataset.t; render(true); };
@@ -1154,6 +1157,98 @@ CT.work = (c, id, tasks) => {
   <div class="card"><h3>Onboarding <span>${n} of ${ob.length}</span></h3><div class="bar" style="margin-bottom:12px"><i style="width:${ob.length ? n / ob.length * 100 : 0}%"></i></div>${ob.map((o, i) => `<label class="check"><input type="checkbox" id="ob-${i}" data-c="onb" data-id="${id}" data-i="${i}" ${o.done ? 'checked' : ''}><span>${esc(o.t)}</span></label>`).join('')}</div></div>`;
 };
 CHG.onb = el => edit('clients', el.dataset.id, d => { d.onboarding = arr(d.onboarding).map((o, i) => i === +el.dataset.i ? { ...o, done: el.checked } : o); delete d.example; });
+
+/* ── Client portal: client logins and client to-dos ─────────────────────
+   Clients sign in at /portal and see their own numbers, top Meta ads, assets, links, brand brief and the
+   to-dos set here, nothing else (src/lib/hq-portal.ts). Logins are made and removed through /hq/api/portal
+   (the "Client logins" permission). To-dos are ctodo/<id> = { cid, title, note, due, done, doneAt, doneBy, by, at }
+   (Edit clients permission); the client checks them off in the portal and the people on the client hear about it. */
+const PUI = { state: '', list: [], mail: null, done: null };
+function portalLoad(force) {
+  if (!can('portal') || PUI.state === 'loading' || (PUI.state && !force)) return;
+  PUI.state = 'loading';
+  fetch('/hq/api/portal', { credentials: 'same-origin' }).then(r => r.ok ? r.json() : null)
+    .then(b => { PUI.list = b ? arr(b.logins) : PUI.list; PUI.mail = b ? b.mail : PUI.mail; PUI.state = b ? 'ready' : 'failed'; })
+    .catch(() => { PUI.state = 'failed'; }).finally(() => { if (UI.route === 'logins' || (UI.route === 'client' && UI.tab === 'portal')) render(true); });
+}
+const ctodos = cid => withId('ctodo').filter(t => t.cid === cid);
+const LSTAT = { active: ['Active', 'good'], invited: ['Invited', 'warn'], expired: ['Link expired', 'crit'] };
+const loginRow = (l, withClient) => { const st = LSTAT[l.status] || LSTAT.invited;
+  return `<tr><td><b>${esc(l.name || l.email)}</b><br><small style="color:var(--muted)">${esc(l.email)}</small></td>${withClient ? `<td><a href="#client-${esc(l.cid)}">${esc(cName(l.cid))}</a></td>` : ''}<td><span class="st ${st[1]}">${st[0]}</span></td><td><small>${l.seen ? 'Opened ' + esc(ago(l.seen)) : l.joined ? 'Set up ' + esc(ago(l.joined)) : 'Invited ' + esc(ago(l.at))}</small></td><td class="r"><span class="row" style="justify-content:flex-end"><button class="pill sm" data-a="plResend" data-uid="${esc(l.uid)}">${l.status === 'active' ? 'Send password link' : 'Send link again'}</button><button class="pill sm" data-a="plDel" data-uid="${esc(l.uid)}">Remove</button></span></td></tr>`; };
+const loginTable = (list, withClient) => PUI.state === 'failed' && !PUI.list.length ? '<p class="wmsg bad">Couldn’t load the logins. Reload to try again.</p>'
+  : PUI.state !== 'ready' && !PUI.list.length ? '<p class="wmsg">Loading logins</p>'
+  : list.length ? `<table><thead><tr><th>Login</th>${withClient ? '<th>Client</th>' : ''}<th>Status</th><th>Activity</th><th></th></tr></thead><tbody>${list.map(l => loginRow(l, withClient)).join('')}</tbody></table>` : '';
+function loginsCard(cid) {
+  if (!can('portal')) return `<div class="card"><h3>Client logins</h3><p style="color:var(--muted);font-size:13.5px;margin:0">Your role doesn't include Client logins. Ask the page owner to invite this client.</p></div>`;
+  portalLoad(); const list = PUI.list.filter(l => l.cid === cid);
+  return `<div class="card tw"><h3>Client logins <span>${list.length}</span></h3>${loginTable(list, false) || '<p style="color:var(--muted);font-size:13.5px;margin:0">No one at this client can sign in yet.</p>'}<div class="row" style="margin-top:14px"><button class="btn plus" data-a="plNew" data-id="${esc(cid)}">Invite someone</button></div></div>`;
+}
+const ctRow = t => `<div class="todo${t.done ? ' done' : ''}"><input type="checkbox" data-c="ctDone" data-id="${esc(t.id)}" ${t.done ? 'checked' : ''} aria-label="Done"><span style="flex:1;min-width:0"><b>${esc(t.title)}</b>${t.note ? `<p>${esc(t.note)}</p>` : ''}<small>${t.done ? `Done ${t.doneAt ? esc(ago(t.doneAt)) : ''}${t.doneBy ? ' by ' + esc(t.doneBy) : ''}` : [t.due ? `<span class="${t.due < TODAY() ? 'late' : ''}">Due ${esc(fD(t.due, { weekday: 'short', month: 'short', day: 'numeric' }))}</span>` : '', t.by && S.team[t.by] ? 'Added by ' + esc(tname(t.by)) : ''].filter(Boolean).join(' · ')}</small></span><span class="row" style="flex:none"><button class="pill sm" data-a="ctEdit" data-id="${esc(t.id)}">Edit</button><button class="x" data-a="ctDel" data-id="${esc(t.id)}" aria-label="Remove">×</button></span></div>`;
+CT.portal = (c, id) => {
+  const list = ctodos(id), open = list.filter(t => !t.done).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || String(a.at).localeCompare(String(b.at))), done = list.filter(t => t.done).sort((a, b) => String(b.doneAt).localeCompare(String(a.doneAt)));
+  return `<div class="row" style="justify-content:space-between;margin-bottom:12px"><span style="color:var(--muted);font-size:13px;max-width:70ch">${esc(c.name)} signs in at ${esc(location.host)}/portal and sees their numbers, top Meta ads, assets, links, brand brief and these to-dos. Never notes, budget, fees, account IDs or anything else in Pace HQ.</span>${can('perf') ? `<a class="pill" href="/portal?as=${encodeURIComponent(id)}" target="_blank" rel="noopener">See what they see ↗</a>` : ''}</div>
+  <div class="grid g21"><div class="card"><h3>To-dos for ${esc(c.name)} <span>${open.length} open</span></h3>${open.map(ctRow).join('') || '<p style="color:var(--muted);font-size:13.5px;margin:0">Nothing waiting on them. Add what you need from the client: photos, approvals, access, answers.</p>'}
+    <div class="row" style="margin-top:14px"><button class="btn plus" data-a="ctNew" data-id="${esc(id)}">Add to-do</button></div>${done.length ? `<h3 style="margin-top:24px">Done <span>${done.length}</span></h3>${done.slice(0, 10).map(ctRow).join('')}` : ''}</div>
+  <div class="stack">${loginsCard(id)}</div></div>`;
+};
+function ctForm(cid, tid) {
+  const t = (tid && S.ctodo[tid]) || {};
+  modal(`<h2><span>${tid ? 'Edit to-do' : 'To-do for ' + esc(cName(cid))}</span><button class="icon" data-a="close" aria-label="Close">×</button></h2><form class="form" data-f="ctodo" data-cid="${esc(cid)}" data-id="${esc(tid || '')}">
+    ${fld('What they need to do', `<input class="in" name="title" required maxlength="200" value="${esc(t.title || '')}" placeholder="Send product photos for the spring launch" autofocus>`, 1)}
+    ${fld('Details', `<textarea class="in" name="note" maxlength="1500" placeholder="Links, specs, anything that helps">${esc(t.note || '')}</textarea>`, 1)}
+    ${fld('Due', `<input class="in" type="date" name="due" value="${esc(t.due || '')}">`)}
+    <div class="acts"><span style="color:var(--muted);font-size:12.5px">They see it in their portal and check it off there.</span><button class="btn solid">${tid ? 'Save' : 'Add to-do'}</button></div></form>`);
+}
+ACT.ctNew = el => ctForm(el.dataset.id, '');
+ACT.ctEdit = el => { const t = S.ctodo[el.dataset.id]; if (t) ctForm(t.cid, el.dataset.id); };
+FORMS.ctodo = (v, f) => { const title = v.title.trim(); if (!title) return; const id = f.dataset.id || uid(), cid = f.dataset.cid;
+  const base = S.ctodo[id] || { cid, by: meId() || '', at: new Date().toISOString(), done: false };
+  persist('ctodo', id, { ...base, title, note: v.note.trim(), due: isDate(v.due) ? v.due : '' }); closeModal(); };
+CHG.ctDone = el => edit('ctodo', el.dataset.id, d => { d.done = el.checked; d.doneAt = el.checked ? new Date().toISOString() : ''; d.doneBy = el.checked ? (tname(meId()) || 'Pace') + ' at Pace' : ''; });
+ACT.ctDel = el => { const id = el.dataset.id, t = S.ctodo[id]; if (!t) return; confirmBox('Remove this to-do?', `"${t.title}" comes off ${cName(t.cid)}'s portal.`, 'Remove', () => persist('ctodo', id, null)); };
+function plForm(cid) {
+  portalLoad();
+  modal(`<h2><span>Invite to the client portal</span><button class="icon" data-a="close" aria-label="Close">×</button></h2><p class="sublead" style="margin:-6px 0 16px">They get a link to choose a password, then see ${cid ? esc(cName(cid)) + '’s' : 'their own'} numbers, top Meta ads, assets, links, brand brief and to-dos. Nothing else in Pace HQ.</p>
+  <form class="form" data-f="plogin">${cid ? `<input type="hidden" name="cid" value="${esc(cid)}">` : fld('Client', `<select class="in" name="cid" required>${opts(clientMap(), '', 'Pick a client')}</select>`, 1)}
+    ${fld('Name', '<input class="in" name="name" maxlength="60" placeholder="Jordan Lee" autofocus>')}${fld('Email', '<input class="in" name="email" type="email" required maxlength="120" placeholder="jordan@brand.com">')}
+    <div class="acts"><span style="color:var(--muted);font-size:12.5px">${PUI.mail === false ? 'Email isn’t set up, so you’ll get the link to pass on.' : 'They’re emailed the link. It works once, for 7 days.'}</span><button class="btn solid">Send invite</button></div></form>`);
+}
+ACT.plNew = el => plForm(el.dataset.id || '');
+async function portalPost(body) {
+  try {
+    const r = await fetch('/hq/api/portal', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { toast(j.message || 'That didn’t work. Try again.'); return null; }
+    portalLoad(true); return j;
+  } catch (e) { toast('Couldn’t reach the server. Try again.'); return null; }
+}
+FORMS.plogin = async (v, f) => { if (!v.cid) return toast('Pick a client.'); const b = $('.btn', f); b.disabled = true;
+  const r = await portalPost({ cid: v.cid, email: v.email.trim(), name: v.name.trim() }); b.disabled = false; if (r) plDone(r, v.email.trim()); };
+function plDone(r, email) {
+  PUI.done = r;
+  modal(`<h2><span>${r.sent ? 'Invite sent' : 'Their link is ready'}</span><button class="icon" data-a="close" aria-label="Close">×</button></h2>${r.sent
+    ? `<p class="sublead" style="margin:0">Emailed to <b>${esc(email)}</b>: a link where they choose ${r.reset ? 'a new' : 'their'} password, then land in their portal. It works once, for 7 days. No password is sent.</p>`
+    : `<p class="sublead" style="margin:0 0 12px">${r.mailError ? `The email didn’t send (${esc(r.mailError)}), so pass this link on yourself.` : 'Email isn’t set up for Pace HQ, so pass this link on yourself.'} It works once, for 7 days.</p><p class="num" style="word-break:break-all;font-weight:500;margin:0">${esc(r.link)}</p>`}
+  <div class="row" style="justify-content:flex-end;margin-top:18px">${r.sent ? '' : '<button class="pill" data-a="plCopy">Copy link</button>'}<button class="btn solid" data-a="close">Done</button></div>`);
+  if (r.sent) toast('Invite emailed to ' + email + '.');
+}
+ACT.plCopy = async () => { if (!PUI.done || !PUI.done.link) return; try { await navigator.clipboard.writeText(PUI.done.link); toast('Link copied.'); } catch (e) { toast('Copy was blocked by the browser.'); } };
+ACT.plResend = el => { const l = PUI.list.find(x => x.uid === el.dataset.uid); if (!l) return;
+  confirmBox(`Send ${l.name || l.email} a new link?`, `${l.email} gets a new link to ${l.status === 'active' ? 'set a new password' : 'choose their password'}. Any older link stops working.`, 'Send link', async () => { const r = await portalPost({ cid: l.cid, email: l.email, name: l.name }); if (r) plDone(r, l.email); }); };
+ACT.plDel = el => { const l = PUI.list.find(x => x.uid === el.dataset.uid); if (!l) return;
+  confirmBox(`Remove ${l.name || l.email}'s login?`, `${l.email} can't sign in to ${cName(l.cid)}'s portal any more. You can invite them again later.`, 'Remove login', async () => {
+    const r = await fetch('/hq/api/portal?uid=' + encodeURIComponent(l.uid), { method: 'DELETE', credentials: 'same-origin' }).catch(() => null);
+    if (r && r.ok) { PUI.list = PUI.list.filter(x => x.uid !== l.uid); toast('Login removed.'); portalLoad(true); render(true); } else toast('That didn’t work. Try again.'); }); };
+VIEWS.logins = () => {
+  if (!can('portal')) return sec('Client logins', '09') + `<div class="empty"><b>Client logins</b>Your role doesn't include Client logins. Ask the page owner.</div>`;
+  portalLoad();
+  const list = [...PUI.list].sort((a, b) => cName(a.cid).localeCompare(cName(b.cid)) || String(a.email).localeCompare(String(b.email)));
+  const n = s => list.filter(l => l.status === s).length, withLogin = new Set(list.map(l => l.cid)).size;
+  const tile = (l, v, f) => `<div class="card kpi"><h3>${l}</h3><div class="v num">${v}</div><div class="foot"><span>${f}</span></div></div>`;
+  return sec('Client logins', '09') + `<div class="head"><div><h1>Client logins</h1><p class="sublead">Clients sign in at <b>${esc(location.host)}/portal</b> and see their own numbers, top Meta ads, assets, links, brand brief and the to-dos you set on their Client portal tab. Nothing else in Pace HQ.</p></div><button class="btn plus" data-a="plNew">Invite a client</button></div>
+  <div class="grid g3" style="margin-bottom:12px">${tile('Active', n('active'), 'Chose a password')}${tile('Waiting', n('invited') + n('expired'), n('expired') ? n('expired') + ' with an expired link' : 'Link sent, not used yet')}${tile('Clients with a login', withLogin, 'of ' + allClients().length)}</div>
+  <div class="card tw"><h3>Logins <span>${list.length}</span></h3>${loginTable(list, true) || '<div class="empty">No client logins yet. Invite a client to give them their portal.</div>'}</div>`;
+};
 
 /* ── Reports ────────────────────────────────────────────────────────── */
 const RSEC = { kpis: 'Headline numbers', channels: 'Channel breakdown', pacing: 'Budget pace (monthly reports)', summary: 'Note from the team' };
@@ -1418,7 +1513,8 @@ function inviteModal(id, done) {
   INV.done = done || null;
   if (!done && can && m.email) userCap.inviteStatus(m.email).then(r => { const st = $('#inv-st'), b = $('[data-a=makeLogin]'); if (!st || !b) return;
     const noMail = r.mail === false ? ' Email isn\'t set up yet, so you\'ll get the link to pass on.' : '';
-    if (r.admin) { st.textContent = 'That email is an admin login, so it already opens Pace HQ. Change its password in the website admin.'; b.hidden = true; }
+    if (r.client) { st.textContent = 'That email is a client portal login. Use another email for this teammate.'; b.hidden = true; }
+    else if (r.admin) { st.textContent = 'That email is an admin login, so it already opens Pace HQ. Change its password in the website admin.'; b.hidden = true; }
     else if (r.exists) { st.textContent = 'This email already has a login. If they lost their password, send them a link to choose a new one.' + noMail; b.textContent = 'Send new password link'; }
     else if (noMail) { st.textContent = 'Makes a Pace HQ login (Pace HQ only, not the website admin) with a link where they choose their own password.' + noMail; b.textContent = 'Create login'; } }).catch(() => {});
 }
@@ -1427,7 +1523,7 @@ ACT.inviteInfo = el => inviteModal(el.dataset.id);
 ACT.makeLogin = async el => { const id = el.dataset.id, m = S.team[id]; if (!m || !m.email || !userCap || !userCap.invite) return;
   el.disabled = true; el.textContent = 'Working';
   try { const r = await userCap.invite(m.email, tname(id) || m.name); edit('team', id, d => { d.invitedAt = new Date().toISOString(); }, true); inviteModal(id, r); if (r.sent) toast('Invite emailed to ' + m.email + '.'); }
-  catch (e) { el.disabled = false; el.textContent = 'Try again'; toast(e && e.code === 'admin' ? 'That email is an admin login. Change it in the website admin.' : 'The invite wasn\'t made. Try again.'); } };
+  catch (e) { el.disabled = false; el.textContent = 'Try again'; toast(e && e.code === 'client' ? 'That email is a client portal login. Use another email for this teammate.' : e && e.code === 'admin' ? 'That email is an admin login. Change it in the website admin.' : 'The invite wasn\'t made. Try again.'); } };
 ACT.copyInvite = async el => { const m = S.team[el.dataset.id], d = INV.done; if (!m || !d || !d.link) return; const first = (tname(el.dataset.id) || '').split(' ')[0];
   const txt = el.dataset.k === 'link' ? d.link : `Hi ${first}, you've been added to Pace HQ, our team workspace. Open this link to choose your password and sign in (it works once, for 7 days): ${d.link}`;
   try { await navigator.clipboard.writeText(txt); toast(el.dataset.k === 'link' ? 'Link copied.' : 'Welcome note copied.'); } catch (e) { toast('Copy was blocked by the browser.'); } };
@@ -1490,7 +1586,7 @@ VIEWS.settings = () => {
       : claims.length ? `<div class="card"><div class="list">${claims.map(c => { const p = cp[c.id] || {}; return `<div class="li"><span class="t"><b>${esc(p.name || 'A login')}${p.email ? ` <span style="color:var(--muted);font-weight:400">${esc(p.email)}</span>` : ''}</b><small>Says they're ${esc(tname(c.member))}, who has the ${esc(roleName(c.member))} role</small></span><button class="pill sm" data-a="declineClaim" data-id="${esc(c.id)}">Decline</button><button class="btn solid" data-a="approveClaim" data-id="${esc(c.id)}">Confirm</button></div>`; }).join('')}</div></div>`
       : `<div class="empty"><b>No requests waiting</b>When someone who isn't linked yet opens Pace HQ, they pick their name and the request shows up here.</div>`;
   }
-  return sec('Settings', '09') + `<div class="head"><div><h1>Settings. <span class="dim">Who can see and change what.</span></h1></div></div>
+  return sec('Settings', '10') + `<div class="head"><div><h1>Settings. <span class="dim">Who can see and change what.</span></h1></div></div>
   <div class="tabs" role="tablist">${Object.entries(tabs).map(([k, [l, n]]) => `<button role="tab" aria-selected="${k === tab}" class="${k === tab ? 'on' : ''}" data-a="setTab" data-t="${k}">${l}${n ? `<em>${n}</em>` : ''}</button>`).join('')}</div>${body}`;
 };
 /* Settings → Claude: add Pace HQ to your own Claude app as a connector (MCP at /hq/mcp, signs in through HQ). */

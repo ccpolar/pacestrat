@@ -68,7 +68,9 @@ input[readonly]{background:transparent;color:var(--muted)}
   const show = m => { err.textContent = m; err.classList.toggle('on', !!m); };
   const t = new URLSearchParams(location.search).get('t') || '';
   // The token isn't needed in the address bar any more; keep it out of history.
-  history.replaceState(null, '', '/hq/welcome');
+  // The same page sets up client portal logins at /portal/welcome (the server sets PACE_PORTAL and the wording).
+  const HOME = window.PACE_PORTAL ? '/portal' : '/hq';
+  history.replaceState(null, '', HOME + '/welcome');
   const expired = () => { f.hidden = true; document.getElementById('gone').hidden = false; document.querySelector('.foot').hidden = true; };
   fetch('/hq/api/invite/accept?t=' + encodeURIComponent(t), { credentials: 'same-origin' }).then(r => r.json().then(b => [r.ok, b])).then(([ok, b]) => {
     if (!ok) return expired();
@@ -89,7 +91,7 @@ input[readonly]{background:transparent;color:var(--muted)}
       if (r.status === 410) return expired();
       if (!r.ok) throw new Error(b.message || 'Something went wrong.');
       const l = await fetch('/api/users/login', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: b.email, password }) });
-      return location.replace(l.ok ? '/hq' : '/hq/login');
+      return location.replace(l.ok ? HOME : HOME + '/login');
     } catch (x) { show(x.message && x.message !== 'Failed to fetch' ? x.message : 'Couldn\'t reach the server. Check your connection and try again.'); }
     go.disabled = false; go.firstChild.textContent = 'Set password and sign in';
   });

@@ -758,3 +758,14 @@ button.tag.chf:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media (max-width:640px){.kl-add .kl-dt{order:3}}
 .card.dark .al-more{margin-top:12px;background:transparent;color:var(--light);border-color:rgba(237,237,235,.3)}
 .card.dark .al-more:hover{border-color:var(--light)}
+
+/* Client to-dos: the Client portal tab in HQ and the client portal (portal.js) */
+.todo{display:flex;gap:12px;align-items:flex-start;padding:14px 0;border-top:1px solid var(--line)}
+.todo:first-of-type{border-top:0}
+.todo>input{width:20px;height:20px;margin-top:2px;accent-color:var(--ink);flex:none;cursor:pointer}
+.todo>input:disabled{cursor:default}
+.todo b{display:block;font-weight:500;font-size:15px}
+.todo.done b{text-decoration:line-through;color:var(--muted)}
+.todo p{margin:4px 0 0;color:var(--muted);font-size:13.5px;white-space:pre-wrap}
+.todo small{display:block;margin-top:6px;color:var(--grey);font-size:12px}
+.todo .late{color:var(--crit)}

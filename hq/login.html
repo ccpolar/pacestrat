@@ -57,9 +57,11 @@ button:disabled{opacity:.6;cursor:default}
   const f = document.getElementById('f'), err = document.getElementById('err'), go = document.getElementById('go');
   const show = m => { err.textContent = m; err.classList.toggle('on', !!m); };
   // Where to go after signing in: HQ, or back to a page inside it (connecting Claude sends people here first).
+  // The same page signs clients in to their portal at /portal/login (the server sets PACE_PORTAL and the wording).
+  const HOME = window.PACE_PORTAL ? '/portal' : '/hq';
   const want = new URLSearchParams(location.search).get('next') || '';
-  const next = /^\/hq(\/|\?|$)/.test(want) && !/[\\\s]/.test(want) ? want : '/hq';
-  if (next !== '/hq') document.querySelector('.lead').textContent = 'Sign in to connect Claude to Pace HQ.';
+  const next = !window.PACE_PORTAL && /^\/hq(\/|\?|$)/.test(want) && !/[\\\s]/.test(want) ? want : HOME;
+  if (next !== HOME) document.querySelector('.lead').textContent = 'Sign in to connect Claude to Pace HQ.';
   // Already signed in: straight through.
   fetch('/api/users/me', { credentials: 'same-origin' }).then(r => r.json()).then(b => { if (b && b.user) location.replace(next); }).catch(() => {});
   f.addEventListener('submit', async e => {

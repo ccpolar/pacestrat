@@ -12,6 +12,9 @@ const nextConfig = {
     // them; the routes read them from disk, so they ship with those functions.
     '/hq': ['./hq/**/*'],
     '/hq/**/*': ['./hq/**/*'],
+    // The client portal (/portal) serves its page and the shared styles from the same folder.
+    '/portal': ['./hq/**/*'],
+    '/portal/**/*': ['./hq/**/*'],
     // The public report page (presentation-view emails) draws the deck from hq/deck.js.
     '/report/**/*': ['./hq/deck.js', './hq/report.html'],
   },

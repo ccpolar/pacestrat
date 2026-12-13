@@ -27,6 +27,7 @@ Every login is a Payload user (`users` collection), the same accounts as `/admin
 
 * **Admin**: edits the website in `/admin` and owns Pace HQ (sees and changes everything there).
 * **Team**: Pace HQ only. Sent to "unauthorized" at `/admin`, and blocked from site content in the API.
+* **Client**: the client portal (`/portal`) only, for one client. Never an admin and never a Pace HQ user (`src/lib/access.ts`): every `/hq` page and API, uploads and the Claude connector refuse it, and `/hq` sends it on to `/portal`. Made and removed in HQ, never in `/admin`. See Client portal below.
 
 New logins default to Team. Accounts that existed before HQ were set to Admin by the migration.
 
@@ -55,13 +56,14 @@ Every document is a row in the hidden `hq-docs` collection: `path` (for example 
 | Path | Fields |
 |---|---|
 | `team/{id}` | `name`, `role` (job title), `roleId`, `email` (login email), `invitedAt`, `uid` (linked account id, optional), `order` |
-| `roles/{id}` | `name`, `desc`, `order`, `perms` with ten booleans: `tasks, ownTasks, clients, assets, removeClients, perf, money, reports, integrations, ai` |
+| `roles/{id}` | `name`, `desc`, `order`, `perms` with eleven booleans: `tasks, ownTasks, clients, assets, removeClients, perf, money, reports, integrations, ai, portal` |
 | `people/{accountId}` | A teammate's own profile: `member` (team id), `name`, `photo` (hq-files id), `joinedAt`, `updatedAt` |
 | `claims/{accountId}` | A seat request: `member`, `at` |
 | `clients/{id}` | `name, industry, status, lead, team[], channels[], since, budget, goalRoas, feePct, site, accounts{}, brief{}, notes, contacts[], assets[], links[], onboarding[]` |
 | `tasks/{id}` | `title, client, type, date, who[], status, note` |
 | `reports/{id}` | `client, name, cadence, next, to[], sections[], on` |
 | `integrations/{id}` | `status, steps{}, note`. `integrations/windsor` also has `accounts, fields, lastSync, lastResult` |
+| `ctodo/{id}` | A client to-do: `cid, title, note, due, done, doneAt, doneBy, by (seat), at` |
 | `metrics/{clientId}` | `start, days, ch{ meta, google, pinterest, ... : { s[], r[], o[] } }, syncedAt` |
 
 Documents with `example: true` are example data, removed by **Clear examples**.
@@ -74,6 +76,7 @@ Documents with `example: true` are example data, removed by **Clear examples**.
 * `clients`: needs `clients`. With only `assets`, you can change a client's assets list and nothing else. Deleting needs `removeClients`.
 * `tasks`: `tasks` for anything. With only `ownTasks`, you can update assignments you're on, but not reassign or delete them.
 * `reports`: `reports`. `integrations` and `metrics`: `integrations`.
+* `ctodo` (client to-dos): `clients`. Client logins (`/hq/api/portal`): `portal`.
 * No roles at all means every linked teammate can do everything, same as the app.
 * Reading: every linked teammate reads the whole workspace. `perf` and `money` are hidden by the page, not the server. Strip those fields in `readable()` if that matters.
 
@@ -210,6 +213,18 @@ What makes a notification (`about` in brackets):
 **Discord.** With `DISCORD_WEBHOOK_URL` set on Netlify, every event is also posted once to that Discord channel (`src/lib/hq-discord.ts`). Posts are worded for the team as a whole ("Olive assigned Sam and Kai") and link into HQ. Mentions are switched off, so nothing can ping @everyone. The URL is a secret: it stays in the environment and never goes into the workspace, the repo or a response. The Integrations page shows whether it is set and has Send a test message (`/hq/api/discord`, integrations permission). A Discord failure is logged and never blocks saving.
 
 Hooks: the db route PUT and DELETE, and `save()` in `hq-mcp.ts`, call `notifyChange`. `syncWindsor` calls `notifyRoas`. `sendReport` calls `notifyReport`. A new rule goes in `notesFor()`.
+
+## Client portal
+
+Clients sign in at `/portal/login` and see one client: theirs. Code: `src/lib/hq-portal.ts` (rules and the field-by-field view), `src/app/(hq)/portal/*` (page, sign-in, welcome, `/portal/api/data|todo|meta|file`), `hq/portal.html` + `hq/portal.js` (the page; shares `deck.js` and `styles.css`).
+
+* **Which client:** kept server-side at `portal/<user id>` = `{ cid, email, name, by, at, joined, seen }` (col `secret`, never in the workspace, not editable through `/hq/api/db`). One client per login.
+* **What they see** (`portalView`): name, industry, channels, ROAS goal, brand brief, assets, links, numbers (never sample ones), their to-dos, the lead's name, and a Top ads page (the same Meta pull as HQ, saved pulls first). Never notes, budget, fee, pacing, account IDs, contacts, onboarding, assignments, other clients or the team. Uploaded assets open through `/portal/api/file/<id>`, and `hq-files` read access lets a client login open only files on its own client's Assets list. Add a field to the portal only by adding it in `portalView`.
+* **Team side:** each client has a **Client portal** tab (to-dos, logins, "See what they see") and **Client logins** (`#logins`) lists all of them. Inviting makes a client login with a random password and emails a one-time `/portal/welcome?t=…` link (invite kind `portal`, worded for the client); without email set up, the link is shown to pass on. Resend makes a new link (a new-password email once they've joined). Remove deletes the account, its link and any waiting link. An email that is a team or admin login can't be a client login, and a client login can't be invited as a teammate.
+* **To-dos:** the team adds them in HQ (`clients` permission); the client checks them off in the portal (`/portal/api/todo`, only its own client's), and the client's lead and team plus whoever added it get a notification.
+* **Preview:** `/portal?as=<client id>` for an HQ account with `perf` shows exactly the client's portal, read only.
+* **Login/welcome pages** are HQ's `login.html`/`welcome.html`, reworded by `portalAuthPage` (`window.PACE_PORTAL` sends them to `/portal`).
+* **Database:** the `client` account type is migration `20261212_120000_client_portal` (adds the enum value; `scripts/migrate.mjs` checks it landed).
 
 ## Next steps
 
